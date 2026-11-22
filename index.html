@@ -1,0 +1,1501 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>생기부 백신</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.3.0/exceljs.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js"></script>
+    <script>
+        if (typeof pdfjsLib !== 'undefined') {
+            pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.worker.min.js';
+        }
+    </script>
+    <style>
+        body { font-family: 'Pretendard', 'Inter', sans-serif; background-color: #f8fafc; }
+        .tab-active { border-bottom: 2px solid #3b82f6; color: #1d4ed8; font-weight: 600; }
+        .tab-inactive { color: #6b7280; }
+        .tab-inactive:hover { color: #374151; }
+        
+        /* Custom scrollbar for tables */
+        .table-container::-webkit-scrollbar { height: 8px; width: 8px; }
+        .table-container::-webkit-scrollbar-track { background: #f1f1f1; border-radius: 4px; }
+        .table-container::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        .table-container::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+        
+        table { border-collapse: collapse; width: 100%; white-space: nowrap; font-size: 0.875rem; }
+        th { background-color: #f1f5f9; padding: 12px; text-align: left; font-weight: 600; border-bottom: 1px solid #e2e8f0; position: sticky; top: 0; z-index: 10; }
+        td { padding: 10px 12px; border-bottom: 1px solid #e2e8f0; max-width: 300px; overflow: hidden; text-overflow: ellipsis; }
+        tr:hover { background-color: #f8fafc; }
+        
+        /* Custom Toast Notification for AI Copy */
+        #toast { visibility: hidden; min-width: 250px; background-color: #1f2937; color: #fff; text-align: center; border-radius: 8px; padding: 12px; position: fixed; z-index: 50; left: 50%; bottom: 30px; transform: translateX(-50%); font-size: 14px; box-shadow: 0 4px 6px rgba(0,0,0,0.2); transition: visibility 0s, opacity 0.3s linear; opacity: 0; }
+        #toast.show { visibility: visible; opacity: 1; }
+    </style>
+</head>
+<body class="p-6 md:p-10 max-w-7xl mx-auto">
+
+    <header class="mb-8 border-b pb-4">
+        <h1 class="text-3xl font-bold text-gray-800 flex items-center gap-2">
+            💉 생기부 백신 <span class="text-lg font-normal text-gray-500 ml-2">(School Record Vaccine)</span>
+            <span class="bg-blue-100 text-blue-700 text-xs px-3 py-1 rounded-full border border-blue-200 ml-2 whitespace-nowrap">교사용</span>
+        </h1>
+        <p class="text-gray-600 mt-2">나이스(NEIS) 학교생활기록부 엑셀 파일을 업로드하여 내용을 확인하고 오류를 검사합니다. (데이터는 서버로 전송되지 않고 브라우저 내에서 안전하게 처리됩니다.)</p>
+    </header>
+
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
+        <!-- 1번 파일 업로드 -->
+        <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-200">
+            <h2 class="text-lg font-semibold mb-2 flex items-center gap-2">
+                <span class="bg-blue-100 text-blue-700 px-2 py-1 rounded text-sm">필수</span>
+                1. 생기부 엑셀 파일 (.xlsx)
+            </h2>
+            <input type="file" id="studentFile" accept=".xlsx" class="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 cursor-pointer border rounded-md">
+            
+            <div id="sheetSelection" class="mt-4 hidden">
+                <label for="sheetDropdown" class="block text-sm font-medium text-gray-700 mb-1">확인할 시트를 선택하세요:</label>
+                <select id="sheetDropdown" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5">
+                </select>
+            </div>
+        </div>
+
+        <!-- 2번 파일 업로드 -->
+        <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-200">
+            <h2 class="text-lg font-semibold mb-2 flex items-center gap-2">
+                <span class="bg-gray-100 text-gray-700 px-2 py-1 rounded text-sm">선택</span>
+                2. 창체 운영계획 파일 (.xlsx, .pdf)
+            </h2>
+            <input type="file" id="planFile" accept=".xlsx, .pdf" class="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-semibold file:bg-gray-50 file:text-gray-700 hover:file:bg-gray-100 cursor-pointer border rounded-md">
+            <p id="planStatus" class="text-sm text-gray-500 mt-2 hidden">✅ 운영계획 로드 완료</p>
+        </div>
+    </div>
+
+    <div id="previewSection" class="bg-white p-6 rounded-xl shadow-sm border border-gray-200 mb-8 hidden">
+        <h3 class="text-lg font-semibold mb-4 text-gray-800" id="previewTitle">📄 데이터 미리보기</h3>
+        <div class="table-container overflow-x-auto max-h-64 border rounded" id="previewTableContainer">
+            <!-- Table will be injected here -->
+        </div>
+
+        <div class="mt-6 border-t pt-6 text-center">
+            <h3 class="text-lg font-semibold mb-2">🔍 데이터 검사</h3>
+            <p class="text-gray-600 mb-4 text-sm">아래 버튼을 눌러 생기부 기재 요령 위배 항목을 검사하고, 창체 운영계획과 교차 검증을 수행합니다.</p>
+            <button id="inspectBtn" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-8 rounded-lg shadow-md transition duration-200 flex items-center justify-center mx-auto gap-2">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z" clip-rule="evenodd" /></svg>
+                검사 시작
+            </button>
+            <div id="loadingIndicator" class="hidden mt-4 text-blue-600 font-medium animate-pulse">
+                데이터를 꼼꼼히 검사하고 수정본 파일을 생성하는 중입니다. 잠시만 기다려주세요...
+            </div>
+        </div>
+    </div>
+
+    <div id="resultsSection" class="bg-white p-6 rounded-xl shadow-sm border border-gray-200 mb-8 hidden">
+        <div class="flex items-center justify-between mb-4 border-b">
+            <div class="flex gap-6">
+                <button id="tabGeneral" class="pb-3 tab-active text-lg px-2" onclick="switchTab('general')">일반 기재요령 오류 (<span id="countGeneral">0</span>)</button>
+                <button id="tabPlan" class="pb-3 tab-inactive text-lg px-2" onclick="switchTab('plan')">운영계획 불일치 오류 (<span id="countPlan">0</span>)</button>
+            </div>
+        </div>
+
+        <!-- General Errors Tab -->
+        <div id="contentGeneral" class="block">
+            <div id="emptyGeneral" class="hidden py-8 text-center text-green-600 bg-green-50 rounded-lg">
+                ✨ 일반 기재요령 오류가 발견되지 않았습니다.
+            </div>
+            <div id="tableGeneralContainer" class="table-container overflow-x-auto max-h-96 border rounded hidden"></div>
+        </div>
+
+        <!-- Plan Errors Tab -->
+        <div id="contentPlan" class="hidden">
+            <div id="emptyPlan" class="hidden py-8 text-center text-green-600 bg-green-50 rounded-lg">
+                ✨ 창체 운영계획과 불일치하는 내역이 없습니다. (또는 계획안 미등록)
+            </div>
+            <div id="tablePlanContainer" class="table-container overflow-x-auto max-h-96 border rounded hidden"></div>
+        </div>
+
+        <!-- Download Buttons -->
+        <div class="mt-8 grid grid-cols-1 md:grid-cols-2 gap-4">
+            <button id="downloadExcelBtn" class="bg-green-600 hover:bg-green-700 text-white font-bold py-3 px-4 rounded-lg shadow flex justify-center items-center gap-2 transition">
+                📥 수정본 엑셀 파일 다운로드 (.xlsx)
+            </button>
+            <button id="downloadCSVBtn" class="bg-gray-800 hover:bg-gray-900 text-white font-bold py-3 px-4 rounded-lg shadow flex justify-center items-center gap-2 transition">
+                📄 전체 결과 요약 다운로드 (CSV)
+            </button>
+        </div>
+    </div>
+
+
+    <!-- 복사 알림 토스트 메시지 -->
+    <div id="toast">✅ 클립보드에 복사되었습니다.</div>
+
+    <script>
+        // 앱 종류: 'admin' = 관리자용(수정 요청·진행 관리 포함), 'teacher' = 교사용(검사만)
+        const APP_MODE = 'teacher';
+
+        // 전역 상태 변수
+        let mainWorkbook = null;
+        let selectedWorksheet = null;
+        let planData = [];
+        let planHeaders = {}; // 컬럼명-인덱스 매핑
+        
+        let generalResults = [];
+        let planResults = [];
+        let finalExcelBuffer = null;
+
+        // 기재 금지 어휘는 아래 PROHIBITED_RULES에서 문맥 기반으로 검사합니다.
+        const badDateRegex = /(\d{2,4}[-/]\d{1,2}[-/]\d{1,2}|\d{2,4}\.\s?\d{1,2}\.\s?\d{1,2}(?!\d)(?!\.))/g;
+        const anyDateRegex = /\d{2,4}\.\s?\d{1,2}\.\s?\d{1,2}\.?/g;
+        const symbolsRegex = /[%$^&*+=<>{}\[\]\\|;:\"★☆]/g;
+        const alphabetRegex = /[a-zA-Z]+/g; // 알파벳 검출 추가
+        const doubleSpaceRegex = / {2,}/; // 비전역: .test() 상태(lastIndex) 문제 방지
+
+        // =====================================================================
+        // 점검 규칙 (2026학년도 기재요령(중학교) 기준)
+        // severity: 'error' = 반드시 수정, 'review' = 사람이 판단할 검토 필요 항목
+        // =====================================================================
+        const SEV_LABEL = { error: '오류', review: '검토 필요' };
+        const reviewFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFE4B5' } }; // 연한 주황 (검토 필요만 있는 셀)
+
+        // 기재 금지 어휘 (단어 일부가 아니라 문맥을 보도록 정규식으로 정의)
+        const PROHIBITED_RULES = [
+            { re: /대회/g, sev: 'error', label: '대회', rec: "'대회'라는 단어 자체를 수상경력 외 항목에 쓸 수 없음 (참가·준비 과정 포함). 관련 내용 삭제" },
+            { re: /수상(?!\s*(안전|스키|레저|구조|생활|택시|버스|가옥|한|해|쩍|술|비행|태양광))/g, sev: 'error', label: '수상', rec: '수상 사실은 수상경력에만 기재. 관련 내용 삭제' },
+            { re: /올림피아드/g, sev: 'error', label: '올림피아드', rec: '대회 관련 내용 삭제' },
+            { re: /(장관|시장|도지사|교육감|구청장|군수|국회의원)상|표창장?|감사장|공로상/g, sev: 'error', label: '교외상', rec: '교외상(표창장·감사장·공로상 포함)은 기재 불가. 삭제' },
+            { re: /TOEIC|TOEFL|TEPS|TOEIC\s*Speaking|OPIc|HSK|JPT|JLPT|DELF|DALF|토익|토플|텝스|한자\s*능력\s*검정|한자\s*급수|한국사\s*능력\s*검정/gi, sev: 'error', label: '공인어학·검정시험', rec: '공인어학시험·인증시험 참여 사실·성적 기재 불가. 삭제' },
+            { re: /인증\s*시험|검정\s*시험|급수\s*시험/g, sev: 'error', label: '인증시험', rec: '교내·외 인증시험 참여 사실·성적 기재 불가. 삭제' },
+            { re: /자격증|자격\s*취득/g, sev: 'error', label: '자격증', rec: '자격증 명칭 및 취득 사실 기재 불가. 삭제' },
+            { re: /특허|실용\s*신안|상표\s*등록|디자인\s*등록|출원/g, sev: 'error', label: '지식재산권', rec: '특허·실용신안·상표·디자인 출원·등록 사실 기재 불가. 삭제' },
+            { re: /소?논문|학회|학술지|학회지/g, sev: 'error', label: '논문·학회', rec: '논문(소논문 포함)·학회 발표·투고 사실 기재 불가. 삭제' },
+            { re: /출간|출판(하|했|한|함|을)/g, sev: 'error', label: '도서 출간', rec: '도서 출간 사실 기재 불가. 삭제' },
+            { re: /장학(생|금)/g, sev: 'error', label: '장학', rec: '장학생·장학금 관련 내용 기재 불가. 삭제' },
+            { re: /어학\s*연수/g, sev: 'error', label: '어학연수', rec: '어학연수 등 해외 활동 실적 기재 불가. 삭제' },
+            { re: /해외/g, sev: 'review', label: '해외', rec: '해외 봉사·어학연수 등 해외 활동 실적이면 삭제' },
+            { re: /방과\s*후/g, sev: 'error', label: '방과후학교', rec: '방과후학교 활동은 세특·행특 등에 기재 불가. 삭제' },
+            { re: /K-?MOOC|MOOC|KOCW/gi, sev: 'error', label: 'MOOC', rec: 'K-MOOC·MOOC·KOCW 이수 내용 기재 불가. 삭제' },
+            { re: /[가-힣A-Za-z]{1,12}(대학교|대학원)|(서울|연세|고려|성균관|한양|이화|서강|중앙|경희|부산|경북|전남|KAIST|카이스트|포스텍|POSTECH|UNIST|DGIST|GIST)대(?=[\s,.의에와과]|학|$)/g, sev: 'error', label: '대학명', rec: '특정 대학명 기재 불가. 삭제하거나 일반 표현으로 수정' },
+            { re: /(구청|시청|도청|군청)(?!각|하|했|한|할|자|률|취|소리|을\s?하|을\s?통해|후)/g, sev: 'review', label: '기관명', rec: '기관명(지자체 포함) 기재 불가. 교육부·교육청 계열 기관만 허용' },
+            { re: /학원|과외/g, sev: 'review', label: '사교육·상호명', rec: '사교육 기관·상호명 기재 불가. 해당하면 삭제' },
+            { re: /교외/g, sev: 'review', label: '교외', rec: '교외 활동·교외상이면 기재 불가 (출결의 교외체험학습은 해당 없음)' },
+            { re: /영재\s*(교육원|학급|교육)/g, sev: 'review', label: '영재교육', rec: "영재교육 이수 내용은 '영재교육 기록사항'에만, 기관명 없이 기재" },
+            { re: /발명\s*교육\s*센터/g, sev: 'review', label: '발명교육센터', rec: '발명교육센터 수료는 기술·가정 또는 과학 세특에만, 센터명 없이 기재' }
+        ];
+        // 영문 허용 목록 (기재요령 예시 CEO, UCC, SNS, AI + 부득이한 일반 약어)
+        const ALLOWED_ENGLISH = new Set(['CEO', 'UCC', 'SNS', 'AI', 'IT', 'ICT', 'PPT', 'PC', 'QR', 'DNA', 'RNA', 'CPR', 'VR', 'AR', 'SW', 'LED', 'USB', 'GPS', 'pH', 'OX']);
+        const UNIT_RE = /^(mm|cm|m|km|mg|g|kg|mL|ml|L|Hz|kHz|V|W|kW|A|J|N|Pa|kcal|cal|s|ms)$/;
+        // 부모·친인척의 사회·경제적 지위 암시
+        const FAMILY_RE = /(아버지|어머니|아빠|엄마|부모님?|부친|모친|삼촌|외삼촌|이모|고모|큰아버지|작은아버지|할아버지|할머니|친척)/;
+        const JOB_RE = /(의사|한의사|치과|약사|변호사|판사|교수|공무원|군인|경찰|소방관|회계사|세무사|기자|대표|사장|회장|원장|임원|이사|국회의원|CEO|직장|회사|운영하|근무하|종사하|일하시|직업)/;
+        // 영역별 최대 글자 수 (한글 기준, 나이스: 한글 3B, 영문·숫자 1B, 엔터 1B)
+        function areaOf(subject, colName) {
+            const s = `${subject || ''} ${colName || ''}`;
+            if (/행동\s*특성|종합\s*의견/.test(s)) return { key: '행특', limit: 300, required: true };
+            if (/독서/.test(s)) return { key: '독서', limit: /공통/.test(s) || !subject ? 500 : 250 };
+            if (/자유\s*학기|진로\s*탐색|주제\s*선택|예술\s*·?\s*체육/.test(s)) return { key: '자유학기', limit: 1000 };
+            if (/일상\s*생활/.test(s)) return { key: '일상생활', limit: 1000 };
+            if (/자율|자치/.test(s)) return { key: '자율', limit: 500, required: true };
+            if (/동아리/.test(s)) return { key: '동아리', limit: 500, required: 'review' };
+            if (/진로/.test(s)) return { key: '진로', limit: 500, required: true };
+            if (/출결/.test(s)) return { key: '출결', limit: 500 };
+            if (/세부\s*능력|특기\s*사항|세특/.test(s) || subject) return { key: '세특', limit: 500 };
+            return null;
+        }
+        function neisBytes(text) {
+            let b = 0;
+            for (const ch of String(text).replace(/\r\n/g, '\n')) b += ch.codePointAt(0) < 128 ? 1 : 3;
+            return b;
+        }
+
+        // 한 칸의 문장을 검사해 [{errorType, recommendation, severity}] 반환
+        function inspectText(text, ctx) {
+            const out = [];
+            const add = (severity, errorType, recommendation) => out.push({ severity, errorType, recommendation });
+            const area = ctx.area;
+
+            // 1. 금지 기호 (기존 기준 유지)
+            let textForSymbolCheck = text.replace(/(과목|사용자명|학년도|교과|영역)\s*:/g, '');
+            textForSymbolCheck = textForSymbolCheck.replace(/[가-힣a-zA-Z0-9()[\]]{1,30}\s*:/g, '');
+            const symbolMatches = textForSymbolCheck.match(symbolsRegex);
+            if (symbolMatches) add('error', `[금지 기호] ${[...new Set(symbolMatches)].join(', ')}`, '해당 기호 삭제 또는 허용된 기호로 대체');
+
+            // 2. 날짜 형식
+            const dateMatches = text.match(badDateRegex);
+            if (dateMatches) add('error', `[날짜 형식 오류] ${dateMatches.join(', ')}`, 'YYYY.MM.DD. 형식으로 수정 (마침표 포함)');
+
+            // 3. 기재 금지 어휘 (독서는 도서명·저자명 속 대학명·상호명 허용)
+            const englishCaught = new Set();
+            const errWords = [], reviewWords = [], errRecs = [], reviewRecs = [];
+            PROHIBITED_RULES.forEach(rule => {
+                if (area && area.key === '독서' && ['대학명', '기관명', '사교육·상호명'].includes(rule.label)) return;
+                const m = text.match(rule.re);
+                if (!m) return;
+                m.forEach(w => { if (/[A-Za-z]/.test(w)) w.split(/[^A-Za-z]+/).forEach(t => t && englishCaught.add(t.toUpperCase())); });
+                const words = [...new Set(m.map(w => w.trim()))].join(', ');
+                if (rule.sev === 'error') { errWords.push(words); errRecs.push(rule.rec); }
+                else { reviewWords.push(words); reviewRecs.push(rule.rec); }
+            });
+            if (errWords.length) add('error', `[기재 금지 어휘] ${errWords.join(', ')}`, errRecs.join(' / '));
+            if (reviewWords.length) add('review', `[기관명·활동 확인] ${reviewWords.join(', ')}`, reviewRecs.join(' / '));
+
+            // 4. 이중 공백 (전역 정규식 .test()의 lastIndex 문제를 피하려고 비전역 정규식 사용)
+            if (/ {2,}/.test(text)) add('error', '[서식 오류] 연속된 띄어쓰기(이중 공백)', '단일 공백으로 수정');
+
+            // 5. 영문 (허용 약어·단위·화학식·이미 금지어로 잡힌 단어 제외)
+            const alphas = [...new Set((text.match(/[A-Za-z][A-Za-z0-9]*/g) || []))].filter(tok => {
+                if (!/[A-Za-z]/.test(tok)) return false;
+                if (ALLOWED_ENGLISH.has(tok) || ALLOWED_ENGLISH.has(tok.toUpperCase())) return false;
+                if (englishCaught.has(tok.toUpperCase())) return false;
+                if (UNIT_RE.test(tok)) return false;
+                if (/\d/.test(tok) && /^([A-Z][a-z]?\d*)+$/.test(tok)) return false; // CO2, H2O 같은 화학식
+                if (/^([A-Z][a-z]?)$/.test(tok) && /\d/.test(text)) return false;     // Na, Cl 원소기호·변수
+                return true;
+            });
+            if (alphas.length) add('review', `[영문 기재] ${alphas.join(', ')}`, '한글 기재가 원칙. 부득이한 경우(CEO·UCC·SNS·AI 등)가 아니면 한글로 수정');
+
+            // 6. 어구 반복 (4회 이상)
+            const words = text.split(/\s+/).filter(w => w.length > 1);
+            const wc = {};
+            words.forEach(w => { wc[w] = (wc[w] || 0) + 1; });
+            const rep = Object.keys(wc).filter(w => wc[w] >= 4);
+            if (rep.length) add('review', `[어구 과다 반복] '${rep.join(', ')}' 4회 이상 반복`, '다양한 어휘로 수정하여 가독성 개선');
+
+            // 7. 부모·친인척 지위 암시
+            const fam = text.match(new RegExp(FAMILY_RE.source + '[^.]{0,20}?' + JOB_RE.source));
+            if (fam) add('review', `[부모 지위 암시 의심] '${fam[0]}'`, '부모(친인척 포함)의 직업·직장·직위를 암시하는 내용 기재 불가. 해당하면 삭제');
+
+            // 8. 글자 수(바이트) 초과
+            if (area && area.limit) {
+                const bytes = neisBytes(text), max = area.limit * 3;
+                if (bytes > max) add('error', `[글자 수 초과] ${area.key} ${bytes}바이트 / 한도 ${max}바이트 (한글 약 ${Math.ceil((bytes - max) / 3)}자 초과)`,
+                    `${area.key} 최대 한글 ${area.limit}자(${max}바이트) 이내로 줄이기`);
+            }
+
+            // 9. 독서 형식: '도서명(저자)'만
+            if (area && area.key === '독서') {
+                const body = text.replace(/^\s*[(\[]?\s*[12]\s*학기\s*[)\]]?\s*:?/, '').replace(/^\s*[가-힣·]+\s*:/, '');
+                const items = body.split(/[,，;\n]/).map(s => s.trim()).filter(Boolean);
+                const bad = items.filter(s => !/^.+\(.+\)$/.test(s.replace(/[\s.]+$/, '')));
+                if (/(했|하였|였|었|았|함|음|임|됨|있)(다|음)?\./.test(text)) add('error', '[독서 형식 오류] 서술 문장 포함', "'도서명(저자)' 형식만 입력. 독서 성향·감상 서술 삭제");
+                else if (bad.length) add('review', `[독서 형식 확인] ${bad.slice(0, 3).join(', ')}${bad.length > 3 ? ' 외' : ''}`, "'도서명(저자)' 형식으로 입력했는지 확인");
+            }
+
+            // 10. 학년별 창체 영역명 (2022 개정: 1~2학년 '자율·자치활동', 3학년 '자율활동')
+            const label = `${ctx.subject || ''} ${ctx.colName || ''}`;
+            const g = String(ctx.grade || '');
+            if ((g === '1' || g === '2') && /자율\s*활동/.test(label) && !/자치/.test(label))
+                add('review', "[영역명 확인] 1~2학년은 '자율·자치활동'", "2022 개정 교육과정 적용 학년(1~2학년)은 '자율·자치활동' 영역으로 입력");
+            if (g === '3' && /자치/.test(label))
+                add('review', "[영역명 확인] 3학년은 '자율활동'", "3학년(2015 개정)은 '자율활동' 영역으로 입력");
+
+            return out;
+        }
+
+        // 색상 채우기 정의 (ExcelJS 형식)
+        const highlightFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFF00' } }; // 노란색
+        const planMismatchFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFF9999' } }; // 빨간색
+
+        // DOM 요소
+        const elStudentFile = document.getElementById('studentFile');
+        const elSheetSelection = document.getElementById('sheetSelection');
+        const elSheetDropdown = document.getElementById('sheetDropdown');
+        const elPlanFile = document.getElementById('planFile');
+        const elPlanStatus = document.getElementById('planStatus');
+        
+        const elPreviewSection = document.getElementById('previewSection');
+        const elPreviewTableContainer = document.getElementById('previewTableContainer');
+        const elInspectBtn = document.getElementById('inspectBtn');
+        const elLoading = document.getElementById('loadingIndicator');
+        
+        const elResultsSection = document.getElementById('resultsSection');
+
+        // 셀 값을 안전하게 문자열로 추출하는 헬퍼 함수
+        function getCellValue(cell) {
+            if (cell === null || cell.value === null) return '';
+            if (typeof cell.value === 'object') {
+                if (cell.value.result !== undefined) return String(cell.value.result); // 수식 결과
+                if (cell.value.richText !== undefined) { // 리치 텍스트
+                    return cell.value.richText.map(rt => rt.text).join('');
+                }
+                return ''; // 날짜 객체 등 다른 객체일 경우 처리가 필요할 수 있음
+            }
+            return String(cell.value).trim();
+        }
+
+        // 날짜 포맷팅 헬퍼 (JS Date 객체를 YYYY.MM.DD. 로)
+        function formatDate(dateValue) {
+            if (!dateValue) return "";
+            if (dateValue instanceof Date) {
+                const yyyy = dateValue.getFullYear();
+                const mm = String(dateValue.getMonth() + 1).padStart(2, '0');
+                const dd = String(dateValue.getDate()).padStart(2, '0');
+                return `${yyyy}.${mm}.${dd}.`;
+            }
+            // 문자열일 경우 치환 시도
+            let str = String(dateValue).trim();
+            str = str.replace(/[-/]/g, '.');
+            if (!str.endsWith('.')) str += '.';
+            return str;
+        }
+
+        // 공통: 학생 정보(학년, 반, 번호, 이름) 추출 및 포맷팅 헬퍼 함수
+        function extractStudentInfo(worksheet) {
+            let defaultGrade = "", defaultClass = "";
+            let headerRowIdx = -1;
+            let gradeColIdx = -1, classColIdx = -1, numColIdx = -1, nameColIdx = -1, subjectColIdx = -1;
+            let headers = [];
+
+            for (let r = 1; r <= Math.min(worksheet.rowCount, 15); r++) {
+                let row = worksheet.getRow(r);
+                if (!row) continue;
+
+                let isHeaderRow = false;
+                row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+                    let rawVal = getCellValue(cell);
+                    let val = rawVal.replace(/\s+/g, '');
+
+                    // 상단 메타데이터에서 "1학년 1반" 같은 텍스트 찾기
+                    let gcMatch = rawVal.match(/(\d+)학년\s*(\d+)반/);
+                    if (gcMatch) {
+                        defaultGrade = gcMatch[1];
+                        defaultClass = gcMatch[2];
+                    }
+
+                    if (val === '학년') { gradeColIdx = colNumber; isHeaderRow = true; }
+                    if (val === '반') { classColIdx = colNumber; isHeaderRow = true; }
+                    if (val.includes('학번') || val === '번호') { numColIdx = colNumber; isHeaderRow = true; }
+                    if (val.includes('이름') || val.includes('성명')) { nameColIdx = colNumber; isHeaderRow = true; }
+                    if (val.includes('과목') || val.includes('교과') || val.includes('영역')) { subjectColIdx = colNumber; isHeaderRow = true; }
+                });
+
+                if (isHeaderRow && numColIdx !== -1 && headerRowIdx === -1) {
+                    headerRowIdx = r;
+                    row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+                        headers[colNumber] = getCellValue(cell);
+                    });
+                }
+            }
+
+            if (headerRowIdx === -1) headerRowIdx = 1;
+            return { defaultGrade, defaultClass, headerRowIdx, gradeColIdx, classColIdx, numColIdx, nameColIdx, subjectColIdx, headers };
+        }
+
+        function formatStudentId(row, info) {
+            let g = info.gradeColIdx !== -1 ? getCellValue(row.getCell(info.gradeColIdx)) : info.defaultGrade;
+            let c = info.classColIdx !== -1 ? getCellValue(row.getCell(info.classColIdx)) : info.defaultClass;
+            let n = info.numColIdx !== -1 ? getCellValue(row.getCell(info.numColIdx)) : '';
+            let name = info.nameColIdx !== -1 ? getCellValue(row.getCell(info.nameColIdx)) : '';
+
+            g = String(g).replace(/\.0$/, '').replace(/\D/g, '');
+            c = String(c).replace(/\.0$/, '').replace(/\D/g, '');
+            n = String(n).replace(/\.0$/, '').replace(/\D/g, '');
+            name = String(name).trim();
+
+            let idStr = "";
+            
+            // 학번이 "10101" 처럼 4~5자리 숫자로 합쳐져 있는 경우 분리
+            if (n.length >= 4 && !g && !c) {
+                 if (n.length === 5) {
+                     g = n.substring(0, 1);
+                     c = parseInt(n.substring(1, 3), 10);
+                     n = parseInt(n.substring(3, 5), 10);
+                 } else if (n.length === 4) {
+                     g = n.substring(0, 1);
+                     c = parseInt(n.substring(1, 2), 10);
+                     n = parseInt(n.substring(2, 4), 10);
+                 }
+            }
+
+            if (g && c && n) {
+                idStr = `[${g}학년 ${c}반 ${n}번]`;
+            } else if (n) {
+                idStr = `[${n}번]`; // 학년/반 정보를 전혀 찾지 못한 경우
+            }
+
+            return { idStr, name, g: String(g || ''), c: String(c || ''), fullName: `${idStr} ${name}`.trim() };
+        }
+
+        // 탭 전환 로직
+        function switchTab(tab) {
+            const btnGen = document.getElementById('tabGeneral');
+            const btnPlan = document.getElementById('tabPlan');
+            const conGen = document.getElementById('contentGeneral');
+            const conPlan = document.getElementById('contentPlan');
+
+            if (tab === 'general') {
+                btnGen.className = "pb-3 tab-active text-lg px-2";
+                btnPlan.className = "pb-3 tab-inactive text-lg px-2";
+                conGen.classList.remove('hidden');
+                conPlan.classList.add('hidden');
+            } else {
+                btnGen.className = "pb-3 tab-inactive text-lg px-2";
+                btnPlan.className = "pb-3 tab-active text-lg px-2";
+                conGen.classList.add('hidden');
+                conPlan.classList.remove('hidden');
+            }
+        }
+
+        // 결과를 HTML 테이블로 렌더링하는 함수
+        function renderResultTable(data, containerId, emptyId) {
+            const container = document.getElementById(containerId);
+            const emptyMsg = document.getElementById(emptyId);
+            
+            if (data.length === 0) {
+                container.classList.add('hidden');
+                emptyMsg.classList.remove('hidden');
+                return;
+            }
+
+            container.classList.remove('hidden');
+            emptyMsg.classList.add('hidden');
+
+            let html = '<table><thead><tr>';
+            // 영역(셀위치)의 폭을 줄이고, 원본 텍스트 열을 삭제합니다.
+            html += '<th style="width: 180px;">학생이름/학번</th>';
+            html += '<th style="width: 120px;">영역(셀위치)</th>'; 
+            html += '<th style="width: 90px;">등급</th>';
+            html += '<th>발견된 오류 유형</th>';
+            html += '<th>수정 권장사항</th>';
+            html += '</tr></thead><tbody>';
+
+            data.forEach((row, idx) => {
+                html += '<tr>';
+                html += `<td>${row.studentId}</td>`;
+                html += `<td>${row.cellLocation}</td>`;
+                // 원본 텍스트 렌더링 삭제됨
+                html += row.severity === 'review'
+                    ? '<td><span class="text-xs px-2 py-1 rounded-full bg-amber-100 text-amber-800 whitespace-nowrap">검토 필요</span></td>'
+                    : '<td><span class="text-xs px-2 py-1 rounded-full bg-red-100 text-red-700 whitespace-nowrap">오류</span></td>';
+                html += `<td class="${row.severity === 'review' ? 'text-amber-700' : 'text-red-600'} font-medium">${esc(row.errorType)}</td>`;
+                html += `<td>${row.recommendation}</td>`;
+                html += '</tr>';
+            });
+            html += '</tbody></table>';
+            container.innerHTML = html;
+        }
+
+        function showToast(message) {
+            const toast = document.getElementById("toast");
+            toast.textContent = message;
+            toast.className = "show";
+            setTimeout(function(){ toast.className = toast.className.replace("show", ""); }, 3000);
+        }
+
+        async function copyToClipboard(text) {
+            try {
+                // iFrame 호환성을 위한 execCommand fallback 사용
+                const textArea = document.createElement("textarea");
+                textArea.value = text;
+                document.body.appendChild(textArea);
+                textArea.select();
+                document.execCommand("copy");
+                document.body.removeChild(textArea);
+                showToast("✅ 클립보드에 복사되었습니다.");
+            } catch (err) {
+                console.error('Failed to copy', err);
+            }
+        }
+
+        // 데이터프레임 스타일 미리보기 렌더링
+        function renderPreviewTable(worksheet) {
+            const info = extractStudentInfo(worksheet);
+
+            let html = '<table><thead><tr>';
+            html += '<th class="w-1/3">학번</th><th class="w-2/3">이름</th>';
+            html += '</tr></thead><tbody>';
+
+            let displayCount = 0;
+            let maxDisplay = 15;
+
+            for (let i = info.headerRowIdx + 1; i <= worksheet.rowCount; i++) {
+                if (displayCount >= maxDisplay) break;
+                
+                let row = worksheet.getRow(i);
+                if (!row) continue;
+
+                let studentData = formatStudentId(row, info);
+
+                // 학번과 이름이 모두 비어있는 빈 행은 건너뛰기
+                if (!studentData.idStr && !studentData.name) continue;
+
+                html += `<tr><td>${studentData.idStr}</td><td>${studentData.name}</td></tr>`;
+                displayCount++;
+            }
+            html += '</tbody></table>';
+
+            if (worksheet.rowCount - info.headerRowIdx > maxDisplay) {
+                html += `<div class="p-2 text-center text-gray-500 text-xs bg-gray-50 border-t">데이터가 많아 상위 15명만 미리 보여줍니다.</div>`;
+            }
+
+            if (displayCount === 0) {
+                elPreviewTableContainer.innerHTML = '<div class="p-4 text-center text-gray-500">학생 데이터를 찾을 수 없습니다.</div>';
+            } else {
+                elPreviewTableContainer.innerHTML = html;
+            }
+            elPreviewSection.classList.remove('hidden');
+        }
+
+        // 1. 생기부 파일 업로드 핸들러
+        elStudentFile.addEventListener('change', async (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            elResultsSection.classList.add('hidden'); // 기존 결과 초기화
+            const reader = new FileReader();
+            
+            reader.onload = async (e) => {
+                const arrayBuffer = e.target.result;
+                mainWorkbook = new ExcelJS.Workbook();
+                await mainWorkbook.xlsx.load(arrayBuffer);
+                
+                // 시트 드롭다운 채우기
+                elSheetDropdown.innerHTML = '';
+                mainWorkbook.eachSheet(function(worksheet, sheetId) {
+                    const option = document.createElement('option');
+                    option.value = worksheet.name;
+                    option.text = worksheet.name;
+                    elSheetDropdown.appendChild(option);
+                });
+                
+                elSheetSelection.classList.remove('hidden');
+                
+                // 첫 번째 시트 자동 선택 및 렌더링
+                selectedWorksheet = mainWorkbook.getWorksheet(elSheetDropdown.value);
+                renderPreviewTable(selectedWorksheet);
+            };
+            reader.readAsArrayBuffer(file);
+        });
+
+        // 시트 변경 이벤트
+        elSheetDropdown.addEventListener('change', (e) => {
+            selectedWorksheet = mainWorkbook.getWorksheet(e.target.value);
+            renderPreviewTable(selectedWorksheet);
+        });
+
+        // 2. 창체 운영계획 파일 업로드 핸들러
+        elPlanFile.addEventListener('change', async (e) => {
+            const file = e.target.files[0];
+            if (!file) {
+                planData = [];
+                elPlanStatus.classList.add('hidden');
+                return;
+            }
+
+            const fileName = file.name.toLowerCase();
+
+            if (fileName.endsWith('.pdf')) {
+                try {
+                    const arrayBuffer = await file.arrayBuffer();
+                    const typedarray = new Uint8Array(arrayBuffer);
+                    const pdf = await pdfjsLib.getDocument(typedarray).promise;
+                    
+                    planData = [];
+                    for (let i = 1; i <= pdf.numPages; i++) {
+                        const page = await pdf.getPage(i);
+                        const textContent = await page.getTextContent();
+                        
+                        // Y좌표를 기준으로 텍스트를 줄(Line) 단위로 병합
+                        let lines = {};
+                        textContent.items.forEach(item => {
+                            const y = Math.round(item.transform[5] / 5) * 5; 
+                            if (!lines[y]) lines[y] = [];
+                            lines[y].push(item.str);
+                        });
+                        
+                        const sortedYs = Object.keys(lines).sort((a, b) => b - a); // 위에서 아래로 정렬
+                        
+                        sortedYs.forEach(y => {
+                            let line = lines[y].join(' ').trim();
+                            if (line.length < 3) return;
+                            
+                            // 날짜 패턴 추출 정규식
+                            const datePattern = /(?:20\d{2}[\.\-\s]*년\s*)?(\d{1,2})[\.\-\s]*월\s*(\d{1,2})[\.\-\s]*일?|(?:20\d{2}[\.\-\s]+)?(\d{1,2})\s*\.\s*(\d{1,2})\.?/;
+                            const dMatch = line.match(datePattern);
+                            
+                            let dateStr = "";
+                            let eventName = line;
+                            let award = "";
+                            
+                            if (dMatch) {
+                                dateStr = dMatch[0].trim();
+                                eventName = line.replace(dateStr, '').trim(); // 날짜 부분 제거하고 행사명만 남김
+                            }
+                            
+                            if (['대회', '수상', '상장', '경연'].some(w => eventName.includes(w))) {
+                                award = 'o';
+                            }
+                            
+                            // 의미 있는 길이의 행사명인 경우에만 추가
+                            if (eventName.replace(/[0-9\s\.\-\_]/g, '').length > 2) {
+                                planData.push({
+                                    eventName: eventName,
+                                    dateStr: dateStr,
+                                    dateObj: null,
+                                    award: award
+                                });
+                            }
+                        });
+                    }
+                    elPlanStatus.innerHTML = `✅ 운영계획 PDF 로드 완료 (추론된 행사 ${planData.length}개)<br><span class="text-xs text-orange-500 mt-1 block">⚠️ PDF는 엑셀에 비해 추출이 부정확할 수 있습니다. 가급적 엑셀(.xlsx)을 권장합니다.</span>`;
+                    elPlanStatus.classList.remove('hidden');
+                } catch (err) {
+                    console.error(err);
+                    alert("PDF 파일을 읽는 중 오류가 발생했습니다.");
+                }
+            } else if (fileName.endsWith('.xlsx')) {
+                const reader = new FileReader();
+                reader.onload = async (e) => {
+                    const arrayBuffer = e.target.result;
+                    const planWb = new ExcelJS.Workbook();
+                    await planWb.xlsx.load(arrayBuffer);
+                    
+                    const ws = planWb.worksheets[0]; // 첫 번째 시트 사용
+                    planData = [];
+                    planHeaders = {};
+
+                    // 헤더 파싱 (1행 기준)
+                    let headerRow = ws.getRow(1);
+                    headerRow.eachCell((cell, colNumber) => {
+                        const val = getCellValue(cell).replace(/\s+/g, '');
+                        planHeaders[val] = colNumber;
+                    });
+
+                    // 데이터 파싱
+                    ws.eachRow((row, rowNumber) => {
+                        if (rowNumber === 1) return; // 헤더 건너뜀
+                        
+                        const eventNameCell = row.getCell(planHeaders['행사명'] || 2);
+                        const dateCell = row.getCell(planHeaders['일자'] || 1);
+                        const awardCell = row.getCell(planHeaders['수상여부'] || 3);
+
+                        const rawDateValue = dateCell.value; 
+
+                        planData.push({
+                            eventName: getCellValue(eventNameCell),
+                            dateStr: getCellValue(dateCell),
+                            dateObj: (rawDateValue instanceof Date) ? rawDateValue : null,
+                            award: getCellValue(awardCell)
+                        });
+                    });
+
+                    elPlanStatus.innerHTML = `✅ 운영계획 엑셀 로드 완료 (총 ${planData.length}개 행사)`;
+                    elPlanStatus.classList.remove('hidden');
+                };
+                reader.readAsArrayBuffer(file);
+            } else {
+                alert("지원하지 않는 파일 형식입니다. (.xlsx 또는 .pdf)");
+            }
+        });
+
+        // 검사 시작 버튼 핸들러
+        elInspectBtn.addEventListener('click', async () => {
+            if (!mainWorkbook || !selectedWorksheet) {
+                alert("생기부 엑셀 파일을 먼저 업로드해주세요.");
+                return;
+            }
+
+            elInspectBtn.disabled = true;
+            elLoading.classList.remove('hidden');
+            elResultsSection.classList.add('hidden');
+
+            generalResults = [];
+            planResults = [];
+            const inspectedStudentIds = new Set();
+
+            // UI 렌더링 블로킹 방지를 위한 미세 딜레이
+            await new Promise(r => setTimeout(r, 100));
+
+            try {
+                // 헤더 행 찾기 및 학생 정보 추출 메타데이터 가져오기
+                const info = extractStudentInfo(selectedWorksheet);
+                const headerRowIdx = info.headerRowIdx;
+                const subjectColIdx = info.subjectColIdx;
+                const headers = info.headers;
+
+                // 데이터 행부터 순회
+                selectedWorksheet.eachRow((row, rowNumber) => {
+                    // 상위 메타데이터(사용자명, 일자 등) 및 헤더 행은 검사에서 완벽히 제외!
+                    if (rowNumber <= headerRowIdx) return;
+
+                    // 학생 식별자 및 과목명 추출
+                    let studentData = formatStudentId(row, info);
+                    let studentId = studentData.fullName || `행(Row) ${rowNumber}`;
+                    if (studentData.idStr || studentData.name) inspectedStudentIds.add(studentId);
+
+                    let subjectName = subjectColIdx !== -1 ? getCellValue(row.getCell(subjectColIdx)) : '';
+                    
+                    // ✨ 추가됨: 현재 행에서 이미 검사한 텍스트를 기억하여 중복 출력을 완벽히 차단
+                    let seenTextsInRow = new Set();
+
+                    // 각 셀 검사
+                    row.eachCell({ includeEmpty: false }, (cell, colNumber) => {
+                        const text = getCellValue(cell);
+                        
+                        // 값이 비어있거나 5자 미만인 데이터(단순 이름, 학번, 빈칸 등)는 특기사항이 아니므로 검사 패스
+                        if (!text || text.trim().length < 5) return;
+                        
+                        // 학년·반·번호·이름·과목(영역) 열은 특기사항이 아니므로 검사 제외
+                        if ([info.gradeColIdx, info.classColIdx, info.numColIdx, info.nameColIdx, subjectColIdx].includes(colNumber)) return;
+
+                        // ✨ 추가됨: 병합된 셀로 인해 똑같은 텍스트가 여러 번 들어오면 무시(Skip)
+                        if (seenTextsInRow.has(text)) return;
+                        seenTextsInRow.add(text);
+                        
+                        let hasGeneralError = false;
+                        let hasReviewOnly = false;
+                        let hasPlanError = false;
+                        
+                        const colName = headers[colNumber] || `Col${colNumber}`;
+                        const locationStr = subjectName ? `[${subjectName}] (행:${rowNumber})` : `${colName} (행:${rowNumber})`;
+                        // 수정 요청 관리용 정보 (과목/영역, 학년·반)
+                        const base = { studentId, cellLocation: locationStr, subject: subjectName || colName, grade: studentData.g, cls: studentData.c };
+
+                        // 1~10. 일반 기재요령 검사 (규칙은 inspectText 참고)
+                        const area = areaOf(subjectName, colName);
+                        inspectText(text, { area, subject: subjectName, colName, grade: studentData.g }).forEach(r => {
+                            generalResults.push({ ...base, originalText: text, ...r });
+                            if (r.severity === 'error') hasGeneralError = true; else hasReviewOnly = true;
+                        });
+
+                        // 7. 창체 운영계획 교차 검증
+                        if (planData.length > 0) {
+                            const textNoSpaces = text.replace(/\s+/g, '');
+                            
+                            const textDates = (text.match(badDateRegex) || []).concat(text.match(anyDateRegex) || []);
+                            const textDatesNoSpace = textDates.map(d => d.replace(/\s+/g, ''));
+
+                            planData.forEach(plan => {
+                                if (!plan.eventName) return;
+                                const eventNoSpaces = plan.eventName.replace(/\s+/g, '');
+                                
+                                if (eventNoSpaces && textNoSpaces.includes(eventNoSpaces)) {
+                                    
+                                    const awardVal = String(plan.award).trim().toLowerCase();
+                                    const isAwardVal = ['o', 'y', 'yes', 'true', '1', '수상'].includes(awardVal);
+                                    const hasAwardKeyword = ['대회', '수상', '경연', '상장'].some(w => plan.eventName.includes(w));
+                                    
+                                    if (isAwardVal || hasAwardKeyword) {
+                                        planResults.push({
+                                            ...base, originalText: text, severity: 'error',
+                                            errorType: `[기재 불가 행사(수상/대회)] '${plan.eventName}'`,
+                                            recommendation: "해당 행사 관련 내용 생기부 기재 불가 (전체 삭제)"
+                                        });
+                                        hasPlanError = true;
+                                    }
+
+                                    if (!text.includes(plan.eventName)) {
+                                        planResults.push({
+                                            ...base, originalText: text, severity: 'error',
+                                            errorType: `[행사명 띄어쓰기 오류] (기준명: '${plan.eventName}')`,
+                                            recommendation: "운영계획과 100% 동일하게 띄어쓰기 맞춰 수정"
+                                        });
+                                        hasPlanError = true;
+                                    }
+
+                                    let fmtEventDate = "";
+                                    if (plan.dateObj) {
+                                        fmtEventDate = formatDate(plan.dateObj);
+                                    } else if (plan.dateStr) {
+                                        fmtEventDate = formatDate(plan.dateStr);
+                                    }
+
+                                    if (fmtEventDate && textDates.length > 0) {
+                                        const fmtDateNoSpace = fmtEventDate.replace(/\s+/g, '');
+                                        if (!textDatesNoSpace.includes(fmtDateNoSpace)) {
+                                            planResults.push({
+                                                ...base, originalText: text, severity: 'error',
+                                                errorType: `[행사 날짜 불일치] 행사('${plan.eventName}') 일자 누락/오기재`,
+                                                recommendation: `실제 행사 일자(${fmtEventDate})로 날짜 확인 및 수정`
+                                            });
+                                            hasPlanError = true;
+                                        }
+                                    }
+                                }
+                            });
+                        }
+
+                        if (hasPlanError) {
+                            cell.fill = planMismatchFill;
+                        } else if (hasGeneralError) {
+                            cell.fill = highlightFill;
+                        } else if (hasReviewOnly) {
+                            cell.fill = reviewFill;
+                        }
+                    });
+
+                    // 11. 필수 영역 미기재 (행특·자율·자치·진로는 모든 학생 입력, 동아리는 검토)
+                    if (studentData.idStr) {
+                        headers.forEach((h, colNumber) => {
+                            if (!h || !/특기\s*사항|종합\s*의견/.test(h)) return;
+                            if (getCellValue(row.getCell(colNumber)).trim()) return;
+                            const area = areaOf(subjectName, h);
+                            if (!area || !area.required) return;
+                            const locationStr = subjectName ? `[${subjectName}] (행:${rowNumber})` : `${h} (행:${rowNumber})`;
+                            generalResults.push({ studentId, cellLocation: locationStr, subject: subjectName || h, grade: studentData.g, cls: studentData.c, originalText: '',
+                                severity: area.required === true ? 'error' : 'review',
+                                errorType: `[필수 영역 미기재] ${area.key} 특기사항 비어 있음`, recommendation: `${area.key} 특기사항은 모든 학생에게 입력` });
+                        });
+                    }
+                });
+
+                // 요약 시트 추가 함수 (ExcelJS)
+                const addSummarySheet = (wb, sheetName, dataList) => {
+                    if (dataList.length === 0) return;
+                    
+                    const existingSheet = wb.getWorksheet(sheetName);
+                    if (existingSheet) wb.removeWorksheet(existingSheet.id);
+                    
+                    const summaryWs = wb.addWorksheet(sheetName);
+                    summaryWs.columns = [
+                        { header: '학생이름/학번', key: 'studentId', width: 20 },
+                        { header: '영역(셀위치)', key: 'cellLocation', width: 12 }, // 너비 대폭 축소
+                        // 엑셀 리포트에서도 원본 텍스트 열 삭제
+                        { header: '등급', key: 'sevLabel', width: 10 },
+                        { header: '발견된 오류 유형', key: 'errorType', width: 45 },
+                        { header: '수정 권장사항', key: 'recommendation', width: 40 },
+                    ];
+                    
+                    // 헤더 스타일 지정
+                    summaryWs.getRow(1).font = { bold: true };
+                    summaryWs.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
+                    
+                    dataList.forEach(item => {
+                        summaryWs.addRow({ ...item, sevLabel: SEV_LABEL[item.severity] || '오류' });
+                    });
+                };
+
+                addSummarySheet(mainWorkbook, "일반검사_요약", generalResults);
+                addSummarySheet(mainWorkbook, "운영계획_요약", planResults);
+
+                // 메모리에 엑셀 파일 저장 대기
+                finalExcelBuffer = await mainWorkbook.xlsx.writeBuffer();
+
+                // UI 업데이트
+                document.getElementById('countGeneral').innerText = generalResults.length;
+                document.getElementById('countPlan').innerText = planResults.length;
+                
+                renderResultTable(generalResults, 'tableGeneralContainer', 'emptyGeneral');
+                renderResultTable(planResults, 'tablePlanContainer', 'emptyPlan');
+
+                elResultsSection.classList.remove('hidden');
+
+                // 수정 요청 관리로 검사 결과 전달 (발송 후보 갱신 + 진행 중 요청 재검사 대조)
+                if (APP_MODE === 'admin') wfOnInspection(generalResults.concat(planResults), inspectedStudentIds);
+
+            } catch (error) {
+                console.error(error);
+                alert("검사 중 오류가 발생했습니다: " + error.message);
+            } finally {
+                elInspectBtn.disabled = false;
+                elLoading.classList.add('hidden');
+            }
+        });
+
+        // 엑셀 다운로드 이벤트
+        document.getElementById('downloadExcelBtn').addEventListener('click', () => {
+            if (!finalExcelBuffer) return;
+            const blob = new Blob([finalExcelBuffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = '생기부_통합검사결과.xlsx';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        });
+
+        // CSV 다운로드 이벤트 (BOM 포함하여 한글 깨짐 방지)
+        document.getElementById('downloadCSVBtn').addEventListener('click', () => {
+            const allResults = generalResults.concat(planResults);
+            if (allResults.length === 0) {
+                alert("다운로드할 검사 결과가 없습니다.");
+                return;
+            }
+
+            // CSV 헤더에서 원본 텍스트 삭제
+            const headers = ['학생이름/학번', '영역(셀위치)', '등급', '발견된 오류 유형', '수정 권장사항'];
+            let csvContent = "\uFEFF" + headers.join(',') + '\n'; // BOM
+
+            allResults.forEach(row => {
+                // CSV 본문에서도 원본 텍스트 삭제
+                const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+                csvContent += [row.studentId, row.cellLocation, SEV_LABEL[row.severity] || '오류', row.errorType, row.recommendation].map(q).join(',') + '\n';
+            });
+
+            const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = '생기부_통합검사_요약.csv';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        });
+
+        // =====================================================================
+        // 수정 요청 · 진행 관리 (요청 → 교사 수정 → 관리자 확인)
+        // =====================================================================
+        const WF_STATUS = {
+            requested: { label: '수정 요청됨', cls: 'bg-orange-100 text-orange-700' },
+            done:      { label: '교사 수정 완료', cls: 'bg-blue-100 text-blue-700' },
+            confirmed: { label: '관리자 확인 완료', cls: 'bg-green-100 text-green-700' }
+        };
+        const WF_HOMEROOM_AREAS = ['행동특성', '종합의견', '자율', '진로', '봉사', '창의적', '출결', '일상생활'];
+
+        const wf = {
+            settings: { mode: 'local', scriptUrl: '', adminKey: '', maskNames: true },
+            roster: [],      // {name, email, duty, grade, cls}
+            requests: [],    // 요청 항목
+            pending: [],     // 이번 검사에서 나온 발송 후보
+            lastInspectedIds: null
+        };
+
+        // ---------- 저장 (브라우저 localStorage, 사용 불가 시 메모리) ----------
+        function wfLoad(key, fallback) {
+            try { const v = localStorage.getItem('sgb_' + key); return v ? JSON.parse(v) : fallback; } catch (e) { return fallback; }
+        }
+        function wfSave() {
+            try {
+                localStorage.setItem('sgb_settings', JSON.stringify(wf.settings));
+                localStorage.setItem('sgb_roster', JSON.stringify(wf.roster));
+                localStorage.setItem('sgb_requests', JSON.stringify(wf.requests));
+            } catch (e) { /* 저장 불가 환경: 백업 저장 버튼 사용 */ }
+        }
+
+        // ---------- 유틸 ----------
+        function esc(s) {
+            return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        }
+        function wfHash(str) { // cyrb53: 학생 이름이 담긴 키를 그대로 외부에 보내지 않기 위한 해시
+            let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+            for (let i = 0; i < str.length; i++) {
+                const ch = str.charCodeAt(i);
+                h1 = Math.imul(h1 ^ ch, 2654435761); h2 = Math.imul(h2 ^ ch, 1597334677);
+            }
+            h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+            h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+            return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+        }
+        function wfCategory(errorType) {
+            const cat = (errorType.match(/^\[[^\]]+\]/) || [errorType])[0];
+            if (errorType.includes('행사')) {
+                const q = errorType.match(/'([^']+)'/);
+                return cat + (q ? q[1] : '');
+            }
+            return cat;
+        }
+        function wfKey(item) {
+            return 'r' + wfHash([item.studentId, item.subject || '', wfCategory(item.errorType)].join('|'));
+        }
+        function wfMaskName(studentId) {
+            if (!wf.settings.maskNames) return studentId;
+            return String(studentId).replace(/(\])\s*([가-힣A-Za-z]+)$/, (m, br, name) => {
+                if (name.length <= 1) return br + ' *';
+                if (name.length === 2) return br + ' ' + name[0] + '*';
+                return br + ' ' + name[0] + '*'.repeat(name.length - 2) + name[name.length - 1];
+            });
+        }
+        function wfNow() { return new Date().toISOString(); }
+        function wfFmtTime(iso) {
+            if (!iso) return '';
+            const d = new Date(iso);
+            return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+        }
+        function wfIsGoogle() { return wf.settings.mode === 'google' && wf.settings.scriptUrl; }
+
+        // ---------- 담당 교사 자동 배정 ----------
+        function wfNorm(s) { return String(s || '').replace(/\s+/g, ''); }
+        function wfFindTeacher(item) {
+            const subj = wfNorm(item.subject);
+            const g = String(item.grade || ''), c = String(item.cls || '');
+            const classOk = t => (!t.grade || String(t.grade) === g) && (!t.cls || String(t.cls) === c);
+            // 1) 과목/영역 담당 교사
+            const subjectTeachers = wf.roster.filter(t => {
+                const duties = String(t.duty || '').split(/[,·/]/).map(wfNorm).filter(d => d && d !== '담임');
+                return duties.some(d => subj && (subj.includes(d) || d.includes(subj))) && classOk(t);
+            });
+            const isHomeroomArea = WF_HOMEROOM_AREAS.some(a => subj.includes(a));
+            if (subjectTeachers.length && !isHomeroomArea) return subjectTeachers[0];
+            // 2) 담임 (담임 영역이거나 과목 교사가 없을 때)
+            const homeroom = wf.roster.find(t => wfNorm(t.duty).split(/[,·/]/).includes('담임') && t.grade && t.cls && classOk(t));
+            return homeroom || subjectTeachers[0] || null;
+        }
+
+        // ---------- 탭 ----------
+        function wfSwitchTab(tab) {
+            ['settings', 'send', 'status'].forEach(t => {
+                const cap = t[0].toUpperCase() + t.slice(1);
+                document.getElementById('wfTab' + cap).className = 'pb-3 px-2 ' + (t === tab ? 'tab-active' : 'tab-inactive');
+                document.getElementById('wfPane' + cap).classList.toggle('hidden', t !== tab);
+            });
+        }
+
+        // ---------- 설정 UI ----------
+        function wfRenderSettings() {
+            document.querySelectorAll('input[name="wfMode"]').forEach(r => r.checked = r.value === wf.settings.mode);
+            document.getElementById('wfGoogleSettings').classList.toggle('hidden', wf.settings.mode !== 'google');
+            document.getElementById('wfScriptUrl').value = wf.settings.scriptUrl || '';
+            document.getElementById('wfAdminKey').value = wf.settings.adminKey || '';
+            const badge = document.getElementById('wfModeBadge');
+            if (wfIsGoogle()) {
+                badge.textContent = '구글 연동: 메일 자동 발송';
+                badge.className = 'text-xs px-3 py-1 rounded-full border bg-green-50 text-green-700 border-green-200';
+            } else {
+                badge.textContent = wf.settings.mode === 'google' ? '구글 연동: URL 미입력' : '메시지 복사 모드 (이 브라우저에 저장)';
+                badge.className = 'text-xs px-3 py-1 rounded-full border bg-gray-50 text-gray-600 border-gray-200';
+            }
+            document.getElementById('wfRefresh').classList.toggle('hidden', !wfIsGoogle());
+        }
+
+        function wfRenderRoster() {
+            const el = document.getElementById('wfRosterTable');
+            if (wf.roster.length === 0) {
+                el.innerHTML = '<div class="p-4 text-center text-gray-500 text-sm">등록된 교사가 없습니다. 양식을 내려받아 채운 뒤 불러오거나, [+ 한 명 추가]를 누르세요.</div>';
+                return;
+            }
+            let html = '<table><thead><tr><th>교사명</th><th>이메일</th><th>담당 (과목 또는 담임)</th><th style="width:80px">학년</th><th style="width:80px">반</th><th style="width:60px"></th></tr></thead><tbody>';
+            wf.roster.forEach((t, i) => {
+                const inp = (f, w, ph) => `<input data-i="${i}" data-f="${f}" value="${esc(t[f])}" placeholder="${ph}" class="wf-roster-inp border rounded px-2 py-1 text-sm ${w}">`;
+                html += `<tr><td>${inp('name', 'w-28', '홍길동')}</td><td>${inp('email', 'w-56', 'teacher@school.kr')}</td><td>${inp('duty', 'w-48', '국어 또는 담임')}</td><td>${inp('grade', 'w-14', '')}</td><td>${inp('cls', 'w-14', '')}</td>
+                         <td><button data-del="${i}" class="wf-roster-del text-red-500 text-xs hover:underline">삭제</button></td></tr>`;
+            });
+            el.innerHTML = html + '</tbody></table>';
+            el.querySelectorAll('.wf-roster-inp').forEach(inp => inp.addEventListener('change', e => {
+                wf.roster[+e.target.dataset.i][e.target.dataset.f] = e.target.value.trim();
+                wfSave(); wfAssignPending(); wfRenderSend();
+            }));
+            el.querySelectorAll('.wf-roster-del').forEach(b => b.addEventListener('click', e => {
+                wf.roster.splice(+e.target.dataset.del, 1);
+                wfSave(); wfRenderRoster(); wfAssignPending(); wfRenderSend();
+            }));
+        }
+
+        async function wfRosterTemplate() {
+            const wb = new ExcelJS.Workbook();
+            const ws = wb.addWorksheet('교사명단');
+            ws.columns = [
+                { header: '교사명', key: 'name', width: 12 }, { header: '이메일', key: 'email', width: 28 },
+                { header: '담당', key: 'duty', width: 20 }, { header: '학년', key: 'grade', width: 8 }, { header: '반', key: 'cls', width: 8 }
+            ];
+            ws.getRow(1).font = { bold: true };
+            ws.addRow({ name: '김국어', email: 'korean@school.kr', duty: '국어', grade: '1', cls: '' });
+            ws.addRow({ name: '이담임', email: 'homeroom@school.kr', duty: '담임', grade: '1', cls: '3' });
+            ws.addRow({ name: '박과학', email: 'science@school.kr', duty: '과학, 동아리', grade: '', cls: '' });
+            const buf = await wb.xlsx.writeBuffer();
+            wfDownload(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), '교사명단_양식.xlsx');
+        }
+
+        async function wfRosterImport(file) {
+            const wb = new ExcelJS.Workbook();
+            await wb.xlsx.load(await file.arrayBuffer());
+            const ws = wb.worksheets[0];
+            const col = {};
+            ws.getRow(1).eachCell((cell, n) => {
+                const v = getCellValue(cell).replace(/\s+/g, '');
+                if (v.includes('교사') || v.includes('이름') || v.includes('성명')) col.name = n;
+                else if (v.includes('메일')) col.email = n;
+                else if (v.includes('담당') || v.includes('과목')) col.duty = n;
+                else if (v === '학년') col.grade = n;
+                else if (v === '반') col.cls = n;
+            });
+            if (!col.name || !col.email) { alert("첫 줄에 '교사명'과 '이메일' 열이 필요합니다."); return; }
+            const list = [];
+            ws.eachRow((row, r) => {
+                if (r === 1) return;
+                const get = k => col[k] ? getCellValue(row.getCell(col[k])).replace(/\.0$/, '').trim() : '';
+                if (!get('name')) return;
+                list.push({ name: get('name'), email: get('email'), duty: get('duty'), grade: get('grade').replace(/\D/g, ''), cls: get('cls').replace(/\D/g, '') });
+            });
+            wf.roster = list;
+            wfSave(); wfRenderRoster(); wfAssignPending(); wfRenderSend();
+            showToast(`✅ 교사 ${list.length}명을 불러왔습니다.`);
+        }
+
+        // ---------- 검사 결과 → 발송 후보 ----------
+        function wfOnInspection(allResults, inspectedIds) {
+            wf.lastInspectedIds = inspectedIds;
+            const openIds = new Set(wf.requests.filter(r => r.status !== 'confirmed').map(r => r.id));
+            const seen = new Set();
+            wf.pending = [];
+            allResults.forEach(res => {
+                const id = wfKey(res);
+                if (seen.has(id)) return;
+                seen.add(id);
+                wf.pending.push({ ...res, id, selected: !openIds.has(id) && res.severity !== 'review', alreadyOpen: openIds.has(id) });
+            });
+            wfAssignPending();
+            wfRecheck(allResults, inspectedIds);
+            wfRenderSend();
+            wfRenderStatus();
+        }
+
+        function wfAssignPending() {
+            wf.pending.forEach(p => {
+                if (p.manualTeacher) return;
+                const t = wfFindTeacher(p);
+                p.teacherName = t ? t.name : '';
+                p.teacherEmail = t ? t.email : '';
+            });
+        }
+
+        // 재검사 대조: 열린 요청이 새 검사 결과에 없으면 '통과'
+        function wfRecheck(allResults, inspectedIds) {
+            const currentIds = new Set(allResults.map(wfKey));
+            let pass = 0, fail = 0;
+            const updates = [];
+            wf.requests.forEach(r => {
+                if (r.status === 'confirmed') return;
+                if (!inspectedIds.has(r.studentId)) return; // 이번 파일에 없는 학생은 판단하지 않음
+                const result = currentIds.has(r.id) ? 'fail' : 'pass';
+                r.recheck = result; r.recheckAt = wfNow();
+                result === 'pass' ? pass++ : fail++;
+                updates.push({ id: r.id, recheck: result });
+            });
+            const banner = document.getElementById('wfRecheckBanner');
+            if (pass + fail > 0) {
+                banner.innerHTML = `🔁 방금 검사한 파일로 진행 중인 요청 ${pass + fail}건을 대조했습니다. <b class="text-green-700">오류 사라짐 ${pass}건</b>, <b class="text-red-600">아직 남음 ${fail}건</b>. '재검사' 열을 확인하고 [재검사 통과 항목 일괄 확인]을 누르세요.`;
+                banner.classList.remove('hidden');
+                if (wfIsGoogle()) wfApi('update', { updates }).catch(() => {});
+            }
+            wfSave();
+        }
+
+        // ---------- ② 발송 화면 ----------
+        function wfGroupPending() {
+            const groups = {};
+            wf.pending.forEach((p, i) => {
+                const k = p.teacherEmail || '__none__';
+                (groups[k] = groups[k] || { name: p.teacherName, email: p.teacherEmail, items: [] }).items.push({ p, i });
+            });
+            return Object.values(groups).sort((a, b) => (a.email ? 0 : 1) - (b.email ? 0 : 1));
+        }
+
+        function wfRenderSend() {
+            const n = wf.pending.filter(p => !p.alreadyOpen).length;
+            document.getElementById('wfPendingCount').textContent = n;
+            document.getElementById('wfSendEmpty').classList.toggle('hidden', wf.pending.length > 0);
+            document.getElementById('wfSendBody').classList.toggle('hidden', wf.pending.length === 0);
+            if (wf.pending.length === 0) return;
+
+            const teacherOpts = sel => '<option value="">— 교사 선택 —</option>' + wf.roster.map((t, ti) =>
+                `<option value="${ti}" ${t.email && t.email === sel ? 'selected' : ''}>${esc(t.name)} (${esc(t.duty || '')})</option>`).join('');
+
+            let html = '';
+            wfGroupPending().forEach(g => {
+                const title = g.email ? `👩‍🏫 ${esc(g.name)} <span class="text-gray-500 font-normal text-sm">${esc(g.email)}</span>` : '⚠️ 담당 교사 미지정';
+                html += `<div class="border rounded-lg ${g.email ? '' : 'border-amber-300 bg-amber-50/40'}"><div class="px-4 py-2 border-b font-semibold bg-gray-50">${title} <span class="text-sm font-normal text-gray-500">· ${g.items.length}건</span></div>
+                         <div class="table-container overflow-x-auto max-h-64"><table><thead><tr><th style="width:40px"></th><th>학생</th><th>영역</th><th>오류 유형</th><th>수정 권장사항</th><th>담당 교사</th></tr></thead><tbody>`;
+                g.items.forEach(({ p, i }) => {
+                    html += `<tr class="${p.alreadyOpen ? 'opacity-50' : ''}">
+                        <td><input type="checkbox" class="wf-pick" data-i="${i}" ${p.selected ? 'checked' : ''} ${p.alreadyOpen ? 'disabled title="이미 요청 중"' : ''}></td>
+                        <td>${esc(p.studentId)}</td><td>${esc(p.cellLocation)}</td>
+                        <td class="${p.severity === 'review' ? 'text-amber-700' : 'text-red-600'}">${p.severity === 'review' ? '<span class="text-xs px-1.5 rounded bg-amber-100 text-amber-800 mr-1">검토</span>' : ''}${esc(p.errorType)}${p.alreadyOpen ? ' <span class="text-xs text-gray-500">(요청 중)</span>' : ''}</td>
+                        <td>${esc(p.recommendation)}</td>
+                        <td><select class="wf-assign border rounded p-1 text-xs" data-i="${i}">${teacherOpts(p.teacherEmail)}</select></td></tr>`;
+                });
+                html += '</tbody></table></div></div>';
+            });
+            const box = document.getElementById('wfSendGroups');
+            box.innerHTML = html;
+            box.querySelectorAll('.wf-pick').forEach(c => c.addEventListener('change', e => { wf.pending[+e.target.dataset.i].selected = e.target.checked; }));
+            box.querySelectorAll('.wf-assign').forEach(s => s.addEventListener('change', e => {
+                const p = wf.pending[+e.target.dataset.i];
+                const t = wf.roster[+e.target.value];
+                p.manualTeacher = true;
+                p.teacherName = t ? t.name : ''; p.teacherEmail = t ? t.email : '';
+                wfRenderSend();
+            }));
+        }
+
+        function wfBuildMessage(teacherName, items) {
+            const deadline = document.getElementById('wfDeadline').value;
+            const extra = document.getElementById('wfExtraMsg').value.trim();
+            let msg = `[생기부 점검] ${teacherName} 선생님, 학교생활기록부 수정 요청 ${items.length}건입니다.\n`;
+            if (deadline) msg += `수정 마감: ${deadline}\n`;
+            if (extra) msg += `${extra}\n`;
+            msg += '\n';
+            items.forEach((it, k) => {
+                msg += `${k + 1}. ${wfMaskName(it.studentId)} / ${it.cellLocation}\n   - 오류: ${it.errorType}\n   - 수정: ${it.recommendation}\n`;
+            });
+            msg += '\n나이스에서 수정을 마치시면 이 메시지에 "완료"라고 회신 부탁드립니다. 감사합니다.';
+            return msg;
+        }
+
+        async function wfSend() {
+            const picked = wf.pending.filter(p => p.selected && !p.alreadyOpen);
+            if (picked.length === 0) { alert('보낼 항목을 선택하세요.'); return; }
+            const noTeacher = picked.filter(p => !p.teacherEmail && !p.teacherName);
+            if (noTeacher.length) { alert(`담당 교사가 지정되지 않은 항목이 ${noTeacher.length}건 있습니다. 교사를 지정하거나 선택을 해제하세요.`); return; }
+
+            const deadline = document.getElementById('wfDeadline').value;
+            const extra = document.getElementById('wfExtraMsg').value.trim();
+            const now = wfNow();
+            const batchId = 'b' + Date.now().toString(36);
+            const newReqs = picked.map(p => ({
+                id: p.id, batchId, createdAt: now, studentId: p.studentId, subject: p.subject || '', cellLocation: p.cellLocation,
+                errorType: p.errorType, recommendation: p.recommendation, teacherName: p.teacherName, teacherEmail: p.teacherEmail,
+                status: 'requested', reqCount: 1, teacherNote: '', adminNote: '', recheck: '', deadline,
+                updatedAt: now, history: [{ at: now, status: 'requested', by: '관리자' }]
+            }));
+
+            const btn = document.getElementById('wfSendBtn');
+            if (wfIsGoogle()) {
+                const missingEmail = picked.filter(p => !p.teacherEmail);
+                if (missingEmail.length) { alert(`이메일이 없는 교사에게 배정된 항목이 ${missingEmail.length}건 있습니다. 교사 명단에 이메일을 넣어 주세요.`); return; }
+                if (!confirm(`${new Set(picked.map(p => p.teacherEmail)).size}명의 교사에게 ${picked.length}건의 수정 요청 메일을 보냅니다. 계속할까요?`)) return;
+                btn.disabled = true; btn.textContent = '보내는 중...';
+                try {
+                    const payloadItems = newReqs.map(r => ({ ...r, studentId: wfMaskName(r.studentId), history: undefined }));
+                    const res = await wfApi('send', { items: payloadItems, deadline, message: extra });
+                    wfMergeRequests(newReqs);
+                    showToast(`✅ 교사 ${res.sent}명에게 메일을 보냈습니다. (오늘 남은 발송 한도 ${res.quotaLeft}건)`);
+                    wfSwitchTab('status');
+                } catch (err) {
+                    alert('발송 실패: ' + err.message);
+                } finally {
+                    btn.disabled = false; btn.textContent = '📨 선택한 항목 수정 요청 보내기';
+                }
+            } else {
+                wfMergeRequests(newReqs);
+                wfRenderLocalMessages(newReqs);
+            }
+            wf.pending.forEach(p => { if (p.selected && !p.alreadyOpen) { p.alreadyOpen = true; p.selected = false; } });
+            wfRenderSend(); wfRenderStatus();
+        }
+
+        function wfMergeRequests(newReqs) {
+            newReqs.forEach(n => {
+                const ex = wf.requests.find(r => r.id === n.id);
+                if (ex) {
+                    Object.assign(ex, { ...n, reqCount: (ex.reqCount || 1) + 1, history: (ex.history || []).concat(n.history) });
+                } else wf.requests.push(n);
+            });
+            wfSave();
+        }
+
+        function wfRenderLocalMessages(reqs) {
+            const byTeacher = {};
+            reqs.forEach(r => { const k = r.teacherEmail || r.teacherName; (byTeacher[k] = byTeacher[k] || { name: r.teacherName, email: r.teacherEmail, items: [] }).items.push(r); });
+            const box = document.getElementById('wfLocalMessages');
+            window.wfLocalMsgs = [];
+            let html = '<h4 class="font-semibold">📋 교사별 요청 메시지 <span class="text-sm font-normal text-gray-500">— 복사해서 쿨메신저·업무메신저로 보내세요. 상태는 \'수정 요청됨\'으로 기록됐습니다.</span></h4>';
+            Object.values(byTeacher).forEach((g, k) => {
+                const msg = wfBuildMessage(g.name, g.items);
+                window.wfLocalMsgs[k] = msg;
+                const mailto = g.email ? `mailto:${encodeURIComponent(g.email)}?subject=${encodeURIComponent('[생기부 점검] 수정 요청 ' + g.items.length + '건')}&body=${encodeURIComponent(msg)}` : '';
+                html += `<div class="border rounded-lg p-3"><div class="flex justify-between items-center mb-2"><b>${esc(g.name)}</b>
+                         <span class="flex gap-2"><button onclick="copyToClipboard(window.wfLocalMsgs[${k}])" class="text-xs bg-white border rounded py-1 px-2 hover:bg-gray-50">복사</button>
+                         ${mailto ? `<a href="${mailto}" class="text-xs bg-white border rounded py-1 px-2 hover:bg-gray-50">메일 앱으로 열기</a>` : ''}</span></div>
+                         <pre class="text-xs bg-gray-50 p-2 rounded whitespace-pre-wrap max-h-48 overflow-auto">${esc(msg)}</pre></div>`;
+            });
+            box.innerHTML = html;
+            box.classList.remove('hidden');
+        }
+
+        // ---------- ③ 진행 현황 ----------
+        function wfRenderStatus() {
+            const all = wf.requests;
+            const cnt = s => all.filter(r => r.status === s).length;
+            const total = all.length, confirmed = cnt('confirmed');
+            document.getElementById('wfOpenCount').textContent = total - confirmed;
+            const card = (label, n, color) => `<div class="rounded-lg border p-3 ${color}"><div class="text-xs">${label}</div><div class="text-2xl font-bold">${n}</div></div>`;
+            document.getElementById('wfStatCards').innerHTML =
+                card('전체 요청', total, 'bg-gray-50') + card('수정 요청됨 (교사 작업 중)', cnt('requested'), 'bg-orange-50 text-orange-800') +
+                card('교사 수정 완료 (확인 대기)', cnt('done'), 'bg-blue-50 text-blue-800') + card('관리자 확인 완료', confirmed, 'bg-green-50 text-green-800');
+            document.getElementById('wfProgressBar').style.width = total ? (confirmed / total * 100) + '%' : '0%';
+
+            // 교사 필터
+            const tSel = document.getElementById('wfFilterTeacher');
+            const curT = tSel.value;
+            const teachers = [...new Set(all.map(r => r.teacherName).filter(Boolean))].sort();
+            tSel.innerHTML = '<option value="">모든 교사</option>' + teachers.map(t => `<option ${t === curT ? 'selected' : ''}>${esc(t)}</option>`).join('');
+
+            const fs = document.getElementById('wfFilterStatus').value;
+            const rows = all.filter(r => (fs === 'all' || (fs === 'open' ? r.status !== 'confirmed' : r.status === fs)) && (!tSel.value || r.teacherName === tSel.value));
+
+            const el = document.getElementById('wfStatusTable');
+            if (rows.length === 0) {
+                el.innerHTML = `<div class="p-6 text-center text-gray-500 text-sm">${total ? '조건에 맞는 항목이 없습니다.' : '아직 보낸 수정 요청이 없습니다.'}</div>`;
+                return;
+            }
+            let html = '<table><thead><tr><th>학생</th><th>영역</th><th>오류 유형</th><th>담당 교사</th><th>상태</th><th>교사 메모</th><th>재검사</th><th>최근 변경</th><th>관리자 작업</th></tr></thead><tbody>';
+            rows.forEach(r => {
+                const st = WF_STATUS[r.status] || { label: r.status, cls: '' };
+                const re = r.recheck === 'pass' ? '<span class="text-green-700 font-semibold">✔ 오류 사라짐</span>' : r.recheck === 'fail' ? '<span class="text-red-600 font-semibold">✖ 아직 남음</span>' : '<span class="text-gray-400">—</span>';
+                const reqTimes = r.reqCount > 1 ? ` <span class="text-xs text-gray-500">(${r.reqCount}차)</span>` : '';
+                let actions = '';
+                if (r.status !== 'confirmed') {
+                    if (!wfIsGoogle() && r.status === 'requested') actions += `<button data-act="done" data-id="${r.id}" class="wf-act text-xs border rounded py-1 px-2 hover:bg-blue-50">교사 완료로 표시</button> `;
+                    actions += `<button data-act="confirm" data-id="${r.id}" class="wf-act text-xs bg-green-600 text-white rounded py-1 px-2 hover:bg-green-700">확인 완료</button> `;
+                    if (r.status === 'done') actions += `<button data-act="rerequest" data-id="${r.id}" class="wf-act text-xs border border-orange-300 text-orange-700 rounded py-1 px-2 hover:bg-orange-50">재요청</button>`;
+                } else {
+                    actions = `<button data-act="reopen" data-id="${r.id}" class="wf-act text-xs text-gray-500 hover:underline">확인 취소</button>`;
+                }
+                html += `<tr><td>${esc(r.studentId)}</td><td>${esc(r.cellLocation)}</td><td class="text-red-600">${esc(r.errorType)}</td><td>${esc(r.teacherName)}</td>
+                         <td><span class="text-xs px-2 py-1 rounded-full ${st.cls}">${st.label}</span>${reqTimes}</td>
+                         <td class="whitespace-normal text-xs">${esc(r.teacherNote || '')}${r.adminNote ? `<div class="text-gray-500">관리자: ${esc(r.adminNote)}</div>` : ''}</td>
+                         <td>${re}</td><td class="text-xs text-gray-500">${wfFmtTime(r.updatedAt)}</td><td class="whitespace-nowrap">${actions}</td></tr>`;
+            });
+            el.innerHTML = html + '</tbody></table>';
+            el.querySelectorAll('.wf-act').forEach(b => b.addEventListener('click', e => wfAction(e.target.dataset.act, [e.target.dataset.id])));
+        }
+
+        async function wfAction(act, ids) {
+            const targets = wf.requests.filter(r => ids.includes(r.id));
+            if (!targets.length) return;
+            let note = '';
+            if (act === 'rerequest') {
+                note = prompt('교사에게 전할 재요청 사유를 적어 주세요. (예: 날짜 형식이 아직 틀립니다)', targets[0].recheck === 'fail' ? '재검사에서 같은 오류가 아직 발견됩니다.' : '');
+                if (note === null) return;
+            }
+            const statusMap = { done: 'done', confirm: 'confirmed', rerequest: 'requested', reopen: 'done' };
+            const newStatus = statusMap[act];
+            const now = wfNow();
+
+            if (wfIsGoogle()) {
+                try {
+                    await wfApi('update', { updates: targets.map(r => ({ id: r.id, status: newStatus, adminNote: note || undefined, resend: act === 'rerequest' })) });
+                } catch (err) { alert('저장 실패: ' + err.message); return; }
+            }
+            targets.forEach(r => {
+                r.status = newStatus; r.updatedAt = now;
+                if (note) r.adminNote = note;
+                if (act === 'rerequest') { r.reqCount = (r.reqCount || 1) + 1; r.recheck = ''; }
+                (r.history = r.history || []).push({ at: now, status: newStatus, by: '관리자', note });
+            });
+            wfSave(); wfRenderStatus();
+            if (act === 'rerequest' && !wfIsGoogle()) {
+                wfSwitchTab('send');
+                document.getElementById('wfSendBody').classList.remove('hidden');
+                document.getElementById('wfSendEmpty').classList.add('hidden');
+                wfRenderLocalMessages(targets.map(r => ({ ...r, recommendation: r.recommendation + (note ? ` (재요청: ${note})` : '') })));
+            } else if (act === 'rerequest') {
+                showToast('✅ 재요청 메일을 보냈습니다.');
+            }
+        }
+
+        // ---------- 구글 Apps Script 통신 ----------
+        async function wfApi(action, data = {}) {
+            if (!wf.settings.scriptUrl) throw new Error('Apps Script URL이 없습니다.');
+            const resp = await fetch(wf.settings.scriptUrl, {
+                method: 'POST', // Content-Type을 지정하지 않아 text/plain 단순 요청으로 전송 (CORS 사전 요청 회피)
+                body: JSON.stringify({ action, key: wf.settings.adminKey, ...data })
+            });
+            if (!resp.ok) throw new Error('서버 응답 오류 ' + resp.status);
+            const json = await resp.json();
+            if (!json.ok) throw new Error(json.error || '알 수 없는 오류');
+            return json;
+        }
+
+        async function wfRefresh() {
+            if (!wfIsGoogle()) return;
+            const btn = document.getElementById('wfRefresh');
+            btn.disabled = true; btn.textContent = '불러오는 중...';
+            try {
+                const res = await wfApi('list');
+                res.items.forEach(s => {
+                    const local = wf.requests.find(r => r.id === s.id);
+                    const fields = { status: s.status, reqCount: +s.reqCount || 1, teacherNote: s.teacherNote, adminNote: s.adminNote, updatedAt: s.updatedAt, recheck: s.recheck || (local && local.recheck) || '' };
+                    if (local) Object.assign(local, fields);
+                    else wf.requests.push({ ...s, ...fields, history: [] }); // 다른 PC에서 보낸 요청 (이름은 가려진 상태)
+                });
+                wfSave(); wfRenderStatus();
+                showToast(`✅ 최신 상태를 불러왔습니다. (${res.items.length}건)`);
+            } catch (err) {
+                alert('불러오기 실패: ' + err.message);
+            } finally {
+                btn.disabled = false; btn.textContent = '🔄 새로고침';
+            }
+        }
+
+        // ---------- 내보내기 · 백업 ----------
+        function wfDownload(blob, name) {
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url; a.download = name;
+            document.body.appendChild(a); a.click(); document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        }
+        async function wfExportStatus() {
+            if (!wf.requests.length) { alert('내보낼 항목이 없습니다.'); return; }
+            const wb = new ExcelJS.Workbook();
+            const ws = wb.addWorksheet('수정요청_진행현황');
+            ws.columns = [
+                { header: '학생', key: 'studentId', width: 22 }, { header: '영역', key: 'cellLocation', width: 18 },
+                { header: '오류 유형', key: 'errorType', width: 40 }, { header: '수정 권장사항', key: 'recommendation', width: 36 },
+                { header: '담당 교사', key: 'teacherName', width: 12 }, { header: '상태', key: 'statusLabel', width: 16 },
+                { header: '요청 차수', key: 'reqCount', width: 9 }, { header: '교사 메모', key: 'teacherNote', width: 30 },
+                { header: '재검사', key: 'recheckLabel', width: 12 }, { header: '최근 변경', key: 'updatedAt', width: 20 }
+            ];
+            ws.getRow(1).font = { bold: true };
+            wf.requests.forEach(r => ws.addRow({
+                ...r, statusLabel: (WF_STATUS[r.status] || {}).label || r.status,
+                recheckLabel: r.recheck === 'pass' ? '오류 사라짐' : r.recheck === 'fail' ? '아직 남음' : '',
+                updatedAt: r.updatedAt ? new Date(r.updatedAt).toLocaleString('ko-KR') : ''
+            }));
+            const buf = await wb.xlsx.writeBuffer();
+            wfDownload(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), '생기부_수정요청_진행현황.xlsx');
+        }
+
+        // ---------- 초기화 · 이벤트 연결 ----------
+        function wfInit() {
+            wf.settings = Object.assign(wf.settings, wfLoad('settings', {}));
+            wf.settings.mode = 'local';
+            wf.settings.maskNames = false; // 메시지에 학생 이름을 그대로 표시 // 메시지 복사 방식으로 고정 (구글 연동 코드는 나중에 쓸 수 있게 남겨 둠)
+            wf.roster = wfLoad('roster', []);
+            wf.requests = wfLoad('requests', []);
+
+            document.querySelectorAll('input[name="wfMode"]').forEach(r => r.addEventListener('change', e => {
+                wf.settings.mode = e.target.value; wfSave(); wfRenderSettings(); wfRenderStatus();
+            }));
+            document.getElementById('wfScriptUrl').addEventListener('change', e => { wf.settings.scriptUrl = e.target.value.trim(); wfSave(); wfRenderSettings(); wfRenderStatus(); });
+            document.getElementById('wfAdminKey').addEventListener('change', e => { wf.settings.adminKey = e.target.value.trim(); wfSave(); });
+            document.getElementById('wfTestConn').addEventListener('click', async () => {
+                const s = document.getElementById('wfConnStatus');
+                s.textContent = '확인 중...'; s.className = 'text-xs text-gray-500';
+                try { const r = await wfApi('ping'); s.textContent = `✅ 연결됨 (오늘 남은 메일 발송 한도 ${r.quotaLeft}건)`; s.className = 'text-xs text-green-600'; }
+                catch (err) { s.textContent = '❌ ' + err.message; s.className = 'text-xs text-red-600'; }
+            });
+
+            document.getElementById('wfRosterTemplate').addEventListener('click', wfRosterTemplate);
+            document.getElementById('wfRosterFile').addEventListener('change', e => { if (e.target.files[0]) wfRosterImport(e.target.files[0]); e.target.value = ''; });
+            document.getElementById('wfRosterAdd').addEventListener('click', () => { wf.roster.push({ name: '', email: '', duty: '', grade: '', cls: '' }); wfRenderRoster(); });
+
+            document.getElementById('wfSelectAll').addEventListener('change', e => { wf.pending.forEach(p => { if (!p.alreadyOpen) p.selected = e.target.checked; }); wfRenderSend(); });
+            document.getElementById('wfSendBtn').addEventListener('click', wfSend);
+
+            document.getElementById('wfFilterStatus').addEventListener('change', wfRenderStatus);
+            document.getElementById('wfFilterTeacher').addEventListener('change', wfRenderStatus);
+            document.getElementById('wfRefresh').addEventListener('click', wfRefresh);
+            document.getElementById('wfConfirmPassed').addEventListener('click', () => {
+                const ids = wf.requests.filter(r => r.status !== 'confirmed' && r.recheck === 'pass').map(r => r.id);
+                if (!ids.length) { alert('재검사에서 오류가 사라진 항목이 없습니다. 교사가 수정한 파일을 위에서 다시 검사해 보세요.'); return; }
+                if (confirm(`재검사에서 오류가 사라진 ${ids.length}건을 '관리자 확인 완료'로 바꿀까요?`)) wfAction('confirm', ids);
+            });
+            document.getElementById('wfExportStatus').addEventListener('click', wfExportStatus);
+            document.getElementById('wfBackup').addEventListener('click', () => {
+                wfDownload(new Blob([JSON.stringify({ version: 1, savedAt: wfNow(), roster: wf.roster, requests: wf.requests }, null, 1)], { type: 'application/json' }),
+                    `생기부백신_백업_${new Date().toISOString().slice(0, 10)}.json`);
+            });
+            document.getElementById('wfRestore').addEventListener('change', async e => {
+                const f = e.target.files[0]; if (!f) return;
+                try {
+                    const data = JSON.parse(await f.text());
+                    if (!confirm(`백업(교사 ${data.roster?.length || 0}명, 요청 ${data.requests?.length || 0}건)으로 지금 데이터를 바꿀까요?`)) return;
+                    wf.roster = data.roster || []; wf.requests = data.requests || [];
+                    wfSave(); wfRenderRoster(); wfRenderStatus();
+                } catch (err) { alert('백업 파일을 읽을 수 없습니다.'); }
+                e.target.value = '';
+            });
+
+            wfRenderSettings(); wfRenderRoster(); wfRenderSend(); wfRenderStatus();
+            if (!wf.roster.length) wfSwitchTab('settings');
+            if (wfIsGoogle()) wfRefresh();
+        }
+        if (APP_MODE === 'admin') wfInit();
+
+    </script>
+</body>
+</html>
