@@ -195,10 +195,11 @@
             { re: /학원|과외/g, sev: 'review', label: '사교육·상호명', rec: '사교육 기관·상호명 기재 불가. 해당하면 삭제' },
             { re: /교외/g, sev: 'review', label: '교외', rec: '교외 활동·교외상이면 기재 불가 (출결의 교외체험학습은 해당 없음)' },
             { re: /영재\s*(교육원|학급|교육)/g, sev: 'review', label: '영재교육', rec: "영재교육 이수 내용은 '영재교육 기록사항'에만, 기관명 없이 기재" },
-            { re: /발명\s*교육\s*센터/g, sev: 'review', label: '발명교육센터', rec: '발명교육센터 수료는 기술·가정 또는 과학 세특에만, 센터명 없이 기재' }
+            { re: /발명\s*교육\s*센터/g, sev: 'review', label: '발명교육센터', rec: '발명교육센터 수료는 기술·가정 또는 과학 세특에만, 센터명 없이 기재' },
+            { re: /특별\s*교육(?=\s*(을|이수))|심리\s*치료/g, sev: 'review', label: '학폭 특별교육·심리치료', rec: '학교폭력 가해학생의 특별교육 이수·심리치료 사실은 입력 불가. 해당하면 삭제' }
         ];
-        // 영문 허용 목록 (기재요령 예시 CEO, UCC, SNS, AI + 부득이한 일반 약어)
-        const ALLOWED_ENGLISH = new Set(['CEO', 'UCC', 'SNS', 'AI', 'IT', 'ICT', 'PPT', 'PC', 'QR', 'DNA', 'RNA', 'CPR', 'VR', 'AR', 'SW', 'LED', 'USB', 'GPS', 'pH', 'OX']);
+        // 영문 허용 목록 (기재요령·학교 점검표 예시 CEO, PD, UCC, IT, POP, CF, TV, PAPS, SNS, PPT, AI + 부득이한 일반 약어)
+        const ALLOWED_ENGLISH = new Set(['CEO', 'PD', 'UCC', 'SNS', 'AI', 'IT', 'ICT', 'POP', 'CF', 'TV', 'PAPS', 'PPT', 'PC', 'QR', 'DNA', 'RNA', 'CPR', 'VR', 'AR', 'SW', 'LED', 'USB', 'GPS', 'pH', 'OX']);
         const UNIT_RE = /^(mm|cm|m|km|mg|g|kg|mL|ml|L|Hz|kHz|V|W|kW|A|J|N|Pa|kcal|cal|s|ms)$/;
         // 부모·친인척의 사회·경제적 지위 암시
         const FAMILY_RE = /(아버지|어머니|아빠|엄마|부모님?|부친|모친|삼촌|외삼촌|이모|고모|큰아버지|작은아버지|할아버지|할머니|친척)/;
@@ -206,16 +207,35 @@
         // 영역별 최대 글자 수 (한글 기준, 나이스: 한글 3B, 영문·숫자 1B, 엔터 1B)
         function areaOf(subject, colName) {
             const s = `${subject || ''} ${colName || ''}`;
+            if (/수상\s*명|수여\s*기관|참가\s*대상|수상\s*(연월일|일자)/.test(s)) return { key: '수상' };
             if (/행동\s*특성|종합\s*의견/.test(s)) return { key: '행특', limit: 300, required: true };
+            if (/봉사/.test(s) && !/특기\s*사항/.test(s)) return { key: '봉사', limit: 50 };
+            if (/인적|학적/.test(s)) return { key: '학적', limit: 500 };
             if (/독서/.test(s)) return { key: '독서', limit: /공통/.test(s) || !subject ? 500 : 250 };
             if (/자유\s*학기|진로\s*탐색|주제\s*선택|예술\s*·?\s*체육/.test(s)) return { key: '자유학기', limit: 1000 };
             if (/일상\s*생활/.test(s)) return { key: '일상생활', limit: 1000 };
             if (/자율|자치/.test(s)) return { key: '자율', limit: 500, required: true };
-            if (/동아리/.test(s)) return { key: '동아리', limit: 500, required: 'review' };
+            if (/동아리/.test(s)) return { key: '동아리', limit: 500, required: true };
             if (/진로/.test(s)) return { key: '진로', limit: 500, required: true };
             if (/출결/.test(s)) return { key: '출결', limit: 500 };
             if (/세부\s*능력|특기\s*사항|세특/.test(s) || subject) return { key: '세특', limit: 500 };
             return null;
+        }
+        // 학교 점검표 반영 규칙용 정규식
+        const PARA_SYMBOL_RE = /[①-⑳❶-❿➀-➉•●○◎■□▶▷►◆◇※→⇒▲△▼▽♥♡]/g;          // 문단구분 기호
+        const PARA_NUMBER_RE = /(^|\n)\s*(\d{1,2}\s*[.)]|\(\d{1,2}\)|[가-하]\s*[.)]|[-–]\s)/;      // 줄 앞 번호·글머리
+        const OFFICER_RE = /(학생회장|부회장|회장|부반장|반장|학급\s*임원|학생회\s*임원|대의원)/;
+        const TENURE_RE = /\d{4}\.\s?\d{1,2}\.\s?\d{1,2}\.?\s*[-~–]|[12]\s*학기|1년간|연간/;
+        const SERVICE_EVAL_RE = /(느꼈|느낌|깨달|배웠|배움|보람|성장|감상|소감|성실|적극적|책임감|뿌듯|태도)/;
+        const NEG_TRAIT_RE = /(산만|부족|소극적|게으|불성실|공격적|거칠|무례|충동적|무기력|미흡|부정적|집중하지\s*못|자주\s*다투|잦은\s*지각|지각이\s*잦)/;
+        const CHANGE_RE = /(개선|노력|변화|나아지|나아질|기대|가능성|발전|성장|향상|좋아지|극복|고쳐)/;
+        // 서술형 종결이 명사형(~함, ~임, ~음)이 아닌지: '~했다.', '~한다.', '~합니다.', '~해요.' 등
+        function nonNominalEnding(sentence) {
+            const t = sentence.replace(/[\s.!?'"”’)]+$/, '');
+            if (t.length < 2) return false;
+            if (/(해|어|아|에|죠|네)요$/.test(t)) return true;
+            // '~다'로 끝나는 서술형 (했다, 한다, 뛰어나다 등). '바다'처럼 '다'로 끝나는 명사는 제외
+            return /[가-힣]다$/.test(t) && !/(^|[\s(])(바다|판다|아젠다|가나다|프로파간다)$/.test(t);
         }
         function neisBytes(text) {
             let b = 0;
@@ -244,6 +264,8 @@
             const errWords = [], reviewWords = [], errRecs = [], reviewRecs = [];
             PROHIBITED_RULES.forEach(rule => {
                 if (area && area.key === '독서' && ['대학명', '기관명', '사교육·상호명'].includes(rule.label)) return;
+                if (area && area.key === '수상' && ['대회', '수상', '올림피아드'].includes(rule.label)) return; // 수상경력 항목 자체
+                if (area && area.key === '봉사' && rule.label === '기관명') return;                          // 봉사 장소·주관기관명은 구체적으로 입력
                 const m = text.match(rule.re);
                 if (!m) return;
                 m.forEach(w => { if (/[A-Za-z]/.test(w)) w.split(/[^A-Za-z]+/).forEach(t => t && englishCaught.add(t.toUpperCase())); });
@@ -294,6 +316,75 @@
                 const bad = items.filter(s => !/^.+\(.+\)$/.test(s.replace(/[\s.]+$/, '')));
                 if (/(했|하였|였|었|았|함|음|임|됨|있)(다|음)?\./.test(text)) add('error', '[독서 형식 오류] 서술 문장 포함', "'도서명(저자)' 형식만 입력. 독서 성향·감상 서술 삭제");
                 else if (bad.length) add('review', `[독서 형식 확인] ${bad.slice(0, 3).join(', ')}${bad.length > 3 ? ' 외' : ''}`, "'도서명(저자)' 형식으로 입력했는지 확인");
+                // 정기간행물(ISSN)은 기재 불가
+                const mag = text.match(/(월간|주간|계간|격월간|잡지|신문|매거진|과학동아|어린이동아)/g);
+                if (mag) add('review', `[독서 도서 확인] ${[...new Set(mag)].join(', ')}`, 'ISBN 도서만 기재 가능. 정기간행물(ISSN 등재 잡지·신문)은 기재 불가');
+                // 같은 책 중복 입력
+                const norm = items.map(x => x.replace(/[\s.]+/g, '')).filter(Boolean);
+                const dup = [...new Set(norm.filter((x, i) => norm.indexOf(x) !== i))];
+                if (dup.length) add('review', `[독서 중복 입력] ${dup.slice(0, 3).join(', ')}`, '같은 책을 중복 입력할 때는 동일하지 않은 독서 증빙자료(예: 원서와 번역본)가 있어야 함. 근거 없으면 1개만 남기기');
+            }
+
+            const key = area ? area.key : '';
+            // 11. 문단구분 기호·번호 (학교 점검표: 서술형에 특수문자·문단구분 기호(번호) 입력 지양)
+            if (area && key !== '수상') {
+                const ps = text.match(PARA_SYMBOL_RE);
+                if (ps) add('error', `[문단구분 기호] ${[...new Set(ps)].join(', ')}`, '①·•·■·※ 같은 문단구분 기호 삭제. 문장으로 이어서 서술');
+                if (PARA_NUMBER_RE.test(text)) add('error', '[문단구분 번호] 줄 앞 번호·글머리(1. / 1) / 가. / -)', '번호·글머리 없이 문장으로 이어서 서술');
+                else if (/\n/.test(text) && key !== '독서') add('review', '[문단 구분] 줄바꿈 포함', '서술형은 문단을 나누지 않고 이어서 입력했는지 확인');
+            }
+
+            // 12. 명사형 어미 종결 (학교 점검표: 서술형 문장은 명사형 어미로 종결)
+            if (area && !['독서', '수상', '봉사'].includes(key)) {
+                const sentences = text.split(/(?<=[.!?])\s+|\n+/).map(x => x.trim()).filter(Boolean);
+                const bad = sentences.filter(nonNominalEnding).map(x => '…' + x.replace(/[\s.!?]+$/, '').slice(-8) + '.');
+                if (bad.length) add('error', `[종결 어미] ${bad.slice(0, 2).join(' ')}${bad.length > 2 ? ` 외 ${bad.length - 2}곳` : ''}`,
+                    "명사형 어미(~함, ~임, ~음)로 종결. 예: '참여했다.' → '참여함.'");
+            }
+
+            // 13. 임원 재임 기간 (학교 점검표 창-4)
+            if (key === '자율') {
+                const off = text.match(OFFICER_RE);
+                if (off && !TENURE_RE.test(text)) add('review', `[임원 재임 기간 확인] '${off[0]}'`, '임원 활동은 재임 기간(예: 2026.03.02.-2026.08.14.)을 바르게 기재했는지 확인');
+            }
+
+            // 14. 자율동아리 (학교 점검표 창-5: 학년당 1개, 동아리명만)
+            if (key === '동아리') {
+                const n = (text.match(/자율\s*동아리/g) || []).length;
+                if (n >= 2) add('review', `[자율동아리 개수 확인] '자율동아리' ${n}회 언급`, '자율동아리는 학기 초 구성된 학년당 1개만, 동아리명(필요시 간단한 소개)만 기재');
+            }
+
+            // 15. 봉사활동 활동내용 (학교 점검표 창-7, 창-10)
+            if (key === '봉사') {
+                const ev = text.match(SERVICE_EVAL_RE);
+                if (ev) add('review', `[봉사 활동내용 확인] '${ev[0]}'`, "'활동 내용'에는 객관적인 봉사활동 내용·제목만 간략히. 성장·감상 등 정성적 평가는 기재 불가");
+                const hrs = (text.match(/(\d+(?:\.\d+)?)\s*시간/g) || []).map(h => parseFloat(h)).filter(h => h > 8);
+                if (hrs.length) add('review', `[봉사 시간 확인] ${hrs.join(', ')}시간`, '봉사활동은 수업 시간 포함 1일 최대 8시간 인정 (헌혈은 1회 4시간, 연 3회 이내)');
+            }
+
+            // 16. 행특 단점 기재 시 변화 가능성 (학교 점검표 행-1)
+            if (key === '행특') {
+                const neg = text.match(NEG_TRAIT_RE);
+                if (neg && !CHANGE_RE.test(text)) add('review', `[단점 기재 확인] '${neg[0]}'`, '단점은 누가기록된 사실에 근거하고, 변화 가능성(개선 노력·기대)을 함께 기재');
+            }
+
+            // 17. 인적·학적 특기사항: 해외 수학 기간·외국학교명 (학교 점검표 학-1)
+            if (key === '학적') {
+                const fs = text.match(/국제\s*학교|외국인\s*학교|International\s*School|해외\s*수학|현지\s*학교|[가-힣]{1,6}(초등학교|중학교|학교)\s*\(?\s*(미국|캐나다|영국|호주|중국|일본|베트남|필리핀|싱가포르|뉴질랜드|독일|프랑스)/gi);
+                if (fs) add('review', `[해외 수학 기재 확인] ${[...new Set(fs)].join(', ')}`, '귀국학생 재취학·편입학 시 해외 수학 기간과 외국 학교명은 기재 불가');
+            }
+
+            // 18. 수상경력 (학교 점검표 수-1, 수-3, 수-4)
+            if (key === '수상') {
+                const col = `${ctx.colName || ''}`;
+                if (/수여\s*기관/.test(col) && !/학교장$/.test(text.trim()))
+                    add('error', `[수여기관 확인] '${text.trim()}'`, "교내상만 기재. 수여기관은 'OO중학교장'처럼 기관장으로 입력");
+                if (/수상\s*명/.test(col)) {
+                    const g2 = text.match(/(단체상|응원상|학급상|환경\s*미화상|합창\s*대회|당선증|임명장|인증서|위촉장|학교운영위원장|이사장|동문회장|학부모회장|야간\s*자율)/);
+                    if (g2) add('review', `[입력 불가 수상 확인] '${g2[0]}'`, '학년·학급 단위 단체상, 당선증·임명장·인증서, 학교운영위원장·재단이사장·동문회장·학부모회장상, 야간자율학습 관련 상은 입력 불가');
+                }
+                if (/참가\s*대상/.test(col) && !/\(\s*\d+\s*명\s*\)/.test(text))
+                    add('review', `[참가대상(인원)형식] '${text.trim()}'`, "참가대상(참가인원) 형식으로 입력. 예: 전교생(450명), 1학년(200명)");
             }
 
             // 10. 학년별 창체 영역명 (2022 개정: 1~2학년 '자율·자치활동', 3학년 '자율활동')
@@ -717,6 +808,8 @@
             generalResults = [];
             planResults = [];
             const inspectedStudentIds = new Set();
+            const setekBySubject = {};   // 과목별 세특 작성 학생 (학교 점검표 교-4)
+            const awardRows = [];        // 수상경력 행 (학교 점검표 수-2)
 
             // UI 렌더링 블로킹 방지를 위한 미세 딜레이
             await new Promise(r => setTimeout(r, 100));
@@ -768,6 +861,7 @@
 
                         // 1~10. 일반 기재요령 검사 (규칙은 inspectText 참고)
                         const area = areaOf(subjectName, colName);
+                        if (area && area.key === '세특' && subjectName) (setekBySubject[subjectName] = setekBySubject[subjectName] || new Set()).add(studentId);
                         inspectText(text, { area, subject: subjectName, colName, grade: studentData.g }).forEach(r => {
                             generalResults.push({ ...base, originalText: text, ...r });
                             if (r.severity === 'error') hasGeneralError = true; else hasReviewOnly = true;
@@ -839,19 +933,62 @@
                         }
                     });
 
-                    // 11. 필수 영역 미기재 (행특·자율·자치·진로는 모든 학생 입력, 동아리는 검토)
+                    // 11. 필수 영역 미기재 (행특·자율·자치·동아리·진로는 모든 학생 입력, 진로희망 '희망분야'도 모든 학생)
                     if (studentData.idStr) {
                         headers.forEach((h, colNumber) => {
-                            if (!h || !/특기\s*사항|종합\s*의견/.test(h)) return;
+                            if (!h) return;
+                            const isHope = /희망\s*분야/.test(h);
+                            if (!isHope && !/특기\s*사항|종합\s*의견/.test(h)) return;
                             if (getCellValue(row.getCell(colNumber)).trim()) return;
+                            const locationStr = subjectName ? `[${subjectName}] (행:${rowNumber})` : `${h} (행:${rowNumber})`;
+                            const base = { studentId, cellLocation: locationStr, subject: subjectName || h, grade: studentData.g, cls: studentData.c, originalText: '' };
+                            if (isHope) {
+                                generalResults.push({ ...base, severity: 'error', errorType: '[진로희망 미기재] 희망분야 비어 있음',
+                                    recommendation: "진로활동 특기사항의 '희망분야'는 모든 학생 입력. 정하지 못한 학생은 '진로탐색 중임.'으로 입력" });
+                                return;
+                            }
                             const area = areaOf(subjectName, h);
                             if (!area || !area.required) return;
-                            const locationStr = subjectName ? `[${subjectName}] (행:${rowNumber})` : `${h} (행:${rowNumber})`;
-                            generalResults.push({ studentId, cellLocation: locationStr, subject: subjectName || h, grade: studentData.g, cls: studentData.c, originalText: '',
+                            generalResults.push({ ...base,
                                 severity: area.required === true ? 'error' : 'review',
-                                errorType: `[필수 영역 미기재] ${area.key} 특기사항 비어 있음`, recommendation: `${area.key} 특기사항은 모든 학생에게 입력` });
+                                errorType: `[필수 영역 미기재] ${area.key} 특기사항 비어 있음`,
+                                recommendation: `${area.key} 특기사항은 모든 학생에게 입력 (수업 참석 여부와 상관없음). 활동하지 못한 학생은 '장기결석으로 활동내용이 없음.'처럼 사유를 입력` });
                         });
                     }
+
+                    // 수상경력 행 모으기 (수상명·일자·참가대상)
+                    const hAward = headers.findIndex(h => h && /수상\s*명/.test(h));
+                    if (hAward !== -1) {
+                        const hDate = headers.findIndex(h => h && /수상\s*(연월일|일자)|^\s*일자\s*$/.test(h));
+                        const hTarget = headers.findIndex(h => h && /참가\s*대상/.test(h));
+                        const name = getCellValue(row.getCell(hAward)).trim();
+                        if (name) awardRows.push({ name, date: hDate !== -1 ? getCellValue(row.getCell(hDate)).trim() : '', target: hTarget !== -1 ? getCellValue(row.getCell(hTarget)).trim() : '', grade: studentData.g, cls: studentData.c });
+                    }
+                });
+
+                // 12. 수상 인원 20% 이내 (학교 점검표 수-2)
+                const awardGroups = {};
+                awardRows.forEach(a => { const k = `${a.name}|${a.date}`; (awardGroups[k] = awardGroups[k] || []).push(a); });
+                Object.values(awardGroups).forEach(list => {
+                    const gid = `(수상 전체) ${list[0].name}`;
+                    inspectedStudentIds.add(gid);
+                    const m = list[0].target.match(/\(\s*(\d+)\s*명\s*\)/);
+                    if (!m) return;
+                    const total = +m[1];
+                    if (total > 0 && list.length > total * 0.2)
+                        generalResults.push({ studentId: gid, cellLocation: `[수상경력] ${list[0].name}`, subject: '수상경력', grade: list[0].grade, cls: '', originalText: '', severity: 'review',
+                            errorType: `[수상 인원 확인] ${list[0].name} ${list.length}명 / 참가 ${total}명 (${Math.round(list.length / total * 100)}%)`,
+                            recommendation: '수상 인원은 참가 학생의 20% 이내. 이 파일에 있는 수상자만 센 값이므로 학교 전체 기준으로 확인' });
+                });
+
+                // 13. 과목별 세특 작성 인원 (학교 점검표 교-4: 학기당 5명 이상)
+                Object.entries(setekBySubject).forEach(([subj, ids]) => {
+                    const gid = `(과목 전체) ${subj}`;
+                    inspectedStudentIds.add(gid);
+                    if (ids.size >= 5) return;
+                    generalResults.push({ studentId: gid, cellLocation: `[${subj}]`, subject: subj, grade: '', cls: '', originalText: '', severity: 'review',
+                        errorType: `[세특 작성 인원 확인] ${subj} ${ids.size}명`,
+                        recommendation: '교과 세특은 과목별 학기당 5명 이상 작성 (학교 점검 기준). 다른 반 파일까지 합쳐 5명 이상인지 확인' });
                 });
 
                 // 요약 시트 추가 함수 (ExcelJS)
