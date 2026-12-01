@@ -6,6 +6,7 @@
     <title>생기부 백신</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.3.0/exceljs.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js"></script>
     <script>
         if (typeof pdfjsLib !== 'undefined') {
@@ -336,7 +337,7 @@
 
             // 12. 명사형 어미 종결 (학교 점검표: 서술형 문장은 명사형 어미로 종결)
             if (area && !['독서', '수상', '봉사'].includes(key)) {
-                const sentences = text.split(/(?<=[.!?])\s+|\n+/).map(x => x.trim()).filter(Boolean);
+                const sentences = text.replace(/([.!?])\s+/g, '$1\n').split(/\n+/).map(x => x.trim()).filter(Boolean);
                 const bad = sentences.filter(nonNominalEnding).map(x => '…' + x.replace(/[\s.!?]+$/, '').slice(-8) + '.');
                 if (bad.length) add('error', `[종결 어미] ${bad.slice(0, 2).join(' ')}${bad.length > 2 ? ` 외 ${bad.length - 2}곳` : ''}`,
                     "명사형 어미(~함, ~임, ~음)로 종결. 예: '참여했다.' → '참여함.'");
@@ -429,6 +430,37 @@
             return String(cell.value).trim();
         }
 
+        // 엑셀 파일 읽기. 한셀 등에서 저장한 파일은 ExcelJS가 못 읽으므로 SheetJS로 읽어 같은 형태로 옮김
+        async function loadWorkbook(arrayBuffer) {
+            const wb = new ExcelJS.Workbook();
+            try {
+                await wb.xlsx.load(arrayBuffer);
+                if (wb.worksheets.length) return wb;
+            } catch (err) {
+                console.warn('ExcelJS로 읽기 실패, SheetJS로 다시 읽음:', err);
+            }
+            if (typeof XLSX === 'undefined') throw new Error('엑셀 파일을 읽을 수 없습니다.');
+            const src = XLSX.read(new Uint8Array(arrayBuffer), { type: 'array', cellDates: true });
+            const out = new ExcelJS.Workbook();
+            src.SheetNames.forEach(name => {
+                const sh = src.Sheets[name];
+                const ws = out.addWorksheet(name);
+                if (!sh || !sh['!ref']) return;
+                const range = XLSX.utils.decode_range(sh['!ref']);
+                for (let r = range.s.r; r <= range.e.r; r++) {
+                    for (let c = range.s.c; c <= range.e.c; c++) {
+                        const cell = sh[XLSX.utils.encode_cell({ r, c })];
+                        if (!cell || cell.v === undefined || cell.v === null || cell.v === '') continue;
+                        ws.getCell(r + 1, c + 1).value = cell.v;
+                    }
+                }
+                (sh['!merges'] || []).forEach(m => {
+                    try { ws.mergeCells(m.s.r + 1, m.s.c + 1, m.e.r + 1, m.e.c + 1); } catch (e) { /* 겹치는 병합은 무시 */ }
+                });
+            });
+            return out;
+        }
+
         // 날짜 포맷팅 헬퍼 (JS Date 객체를 YYYY.MM.DD. 로)
         function formatDate(dateValue) {
             if (!dateValue) return "";
@@ -484,7 +516,51 @@
             }
 
             if (headerRowIdx === -1) headerRowIdx = 1;
-            return { defaultGrade, defaultClass, headerRowIdx, gradeColIdx, classColIdx, numColIdx, nameColIdx, subjectColIdx, headers };
+
+            // 나이스 출력용 양식처럼 머리글이 두 줄인 경우(예: '창의적 체험활동상황' 아래 '영 역 / 시 간 / 특기사항'),
+            // 아랫줄 머리글로 열 이름을 덮어쓰고 데이터는 그 다음 줄부터 읽음
+            const headerWords = new Set(headers.filter(Boolean).map(h => String(h).replace(/\s+/g, '')));
+            const nextRow = worksheet.getRow(headerRowIdx + 1);
+            const nextNum = numColIdx !== -1 ? getCellValue(nextRow.getCell(numColIdx)).replace(/\s+/g, '') : '';
+            if (!/\d/.test(nextNum)) {
+                const sub = [];
+                nextRow.eachCell({ includeEmpty: false }, (cell, colNumber) => { const v = getCellValue(cell); if (v) sub[colNumber] = v; });
+                if (sub.some(v => v && /영역|시간|특기\s*사항|과목|활동|내용|분야|일자|기관/.test(v.replace(/\s+/g, '')))) {
+                    sub.forEach((v, c) => { if (v) { headers[c] = v; headerWords.add(v.replace(/\s+/g, '')); } });
+                    headerRowIdx += 1;
+                }
+            }
+            return { defaultGrade, defaultClass, headerRowIdx, gradeColIdx, classColIdx, numColIdx, nameColIdx, subjectColIdx, headers, headerWords };
+        }
+
+        // 쪽 나눔이 있는 양식 정리: 쪽마다 반복되는 머리글 줄은 건너뛰고,
+        // 학생 문장이 다음 쪽으로 넘어간 줄(번호·이름 없이 문장만 있는 줄)은 앞 학생의 같은 칸에 이어 붙임
+        function analyzePagedRows(worksheet, info) {
+            const skip = new Set(), extra = new Map();
+            const isMaster = cell => !cell.isMerged || cell.master === cell;
+            let lastStudentRow = null;
+            for (let r = info.headerRowIdx + 1; r <= worksheet.rowCount; r++) {
+                const row = worksheet.getRow(r);
+                const vals = [];
+                row.eachCell({ includeEmpty: false }, cell => { const v = getCellValue(cell).replace(/\s+/g, ''); if (v) vals.push(v); });
+                if (!vals.length) continue;
+                if (vals.some(v => v === '번호') || vals.every(v => info.headerWords.has(v))) { skip.add(r); continue; }
+                const sd = formatStudentId(row, info);
+                if (sd.idStr || sd.name) { lastStudentRow = r; continue; }
+                if (!lastStudentRow) continue;
+                const prev = worksheet.getRow(lastStudentRow);
+                row.eachCell({ includeEmpty: false }, (cell, colNumber) => {
+                    if (!isMaster(cell)) return;
+                    const raw = cell.value == null ? '' : getCellValue(cell);
+                    if (raw.trim().length < 5) return;
+                    const pc = prev.getCell(colNumber);
+                    if (!isMaster(pc) || !getCellValue(pc)) return;
+                    const key = `${lastStudentRow}:${colNumber}`;
+                    extra.set(key, (extra.get(key) || '') + raw);
+                    skip.add(r);
+                });
+            }
+            return { skip, extra };
         }
 
         function formatStudentId(row, info) {
@@ -606,6 +682,7 @@
         // 데이터프레임 스타일 미리보기 렌더링
         function renderPreviewTable(worksheet) {
             const info = extractStudentInfo(worksheet);
+            const paged = analyzePagedRows(worksheet, info);
 
             let html = '<table><thead><tr>';
             html += '<th class="w-1/3">학번</th><th class="w-2/3">이름</th>';
@@ -618,7 +695,7 @@
                 if (displayCount >= maxDisplay) break;
                 
                 let row = worksheet.getRow(i);
-                if (!row) continue;
+                if (!row || paged.skip.has(i)) continue;
 
                 let studentData = formatStudentId(row, info);
 
@@ -652,8 +729,13 @@
             
             reader.onload = async (e) => {
                 const arrayBuffer = e.target.result;
-                mainWorkbook = new ExcelJS.Workbook();
-                await mainWorkbook.xlsx.load(arrayBuffer);
+                try {
+                    mainWorkbook = await loadWorkbook(arrayBuffer);
+                } catch (err) {
+                    console.error(err);
+                    alert('엑셀 파일을 읽지 못했습니다. 나이스에서 내려받은 .xlsx 파일인지 확인하거나, 엑셀에서 열어 다른 이름으로 저장(.xlsx)한 뒤 다시 올려 주세요.');
+                    return;
+                }
                 
                 // 시트 드롭다운 채우기
                 elSheetDropdown.innerHTML = '';
@@ -753,8 +835,7 @@
                 const reader = new FileReader();
                 reader.onload = async (e) => {
                     const arrayBuffer = e.target.result;
-                    const planWb = new ExcelJS.Workbook();
-                    await planWb.xlsx.load(arrayBuffer);
+                    const planWb = await loadWorkbook(arrayBuffer);
                     
                     const ws = planWb.worksheets[0]; // 첫 번째 시트 사용
                     planData = [];
@@ -817,6 +898,7 @@
             try {
                 // 헤더 행 찾기 및 학생 정보 추출 메타데이터 가져오기
                 const info = extractStudentInfo(selectedWorksheet);
+                const paged = analyzePagedRows(selectedWorksheet, info);
                 const headerRowIdx = info.headerRowIdx;
                 const subjectColIdx = info.subjectColIdx;
                 const headers = info.headers;
@@ -825,6 +907,7 @@
                 selectedWorksheet.eachRow((row, rowNumber) => {
                     // 상위 메타데이터(사용자명, 일자 등) 및 헤더 행은 검사에서 완벽히 제외!
                     if (rowNumber <= headerRowIdx) return;
+                    if (paged.skip.has(rowNumber)) return; // 반복 머리글·다음 쪽으로 넘어간 문장 줄
 
                     // 학생 식별자 및 과목명 추출
                     let studentData = formatStudentId(row, info);
@@ -838,13 +921,17 @@
 
                     // 각 셀 검사
                     row.eachCell({ includeEmpty: false }, (cell, colNumber) => {
-                        const text = getCellValue(cell);
+                        // 다음 쪽으로 넘어간 문장이 있으면 이어 붙여서 검사 (원본 칸의 앞부분 공백은 그대로 둠)
+                        const cont = paged.extra.get(`${rowNumber}:${colNumber}`);
+                        const text = cont ? (cell.value == null ? '' : (typeof cell.value === 'string' ? cell.value : getCellValue(cell))) + cont : getCellValue(cell);
                         
                         // 값이 비어있거나 5자 미만인 데이터(단순 이름, 학번, 빈칸 등)는 특기사항이 아니므로 검사 패스
                         if (!text || text.trim().length < 5) return;
                         
-                        // 학년·반·번호·이름·과목(영역) 열은 특기사항이 아니므로 검사 제외
-                        if ([info.gradeColIdx, info.classColIdx, info.numColIdx, info.nameColIdx, subjectColIdx].includes(colNumber)) return;
+                        // 병합된 칸은 대표(왼쪽 위) 칸에서 한 번만 검사
+                        if (cell.isMerged && cell.master !== cell) return;
+                        // 학년·반·번호·이름·과목(영역) 열은 특기사항이 아니므로 검사 제외 (병합된 경우 대표 칸 포함)
+                        if ([info.gradeColIdx, info.classColIdx, info.numColIdx, info.nameColIdx, subjectColIdx].some(ci => ci !== -1 && (ci === colNumber || row.getCell(ci).master === cell))) return;
 
                         // ✨ 추가됨: 병합된 셀로 인해 똑같은 텍스트가 여러 번 들어오면 무시(Skip)
                         if (seenTextsInRow.has(text)) return;
@@ -937,6 +1024,8 @@
                     if (studentData.idStr) {
                         headers.forEach((h, colNumber) => {
                             if (!h) return;
+                            const hc = selectedWorksheet.getRow(headerRowIdx).getCell(colNumber);
+                            if (hc.isMerged && hc.master !== hc) return; // 병합된 머리글은 한 번만
                             const isHope = /희망\s*분야/.test(h);
                             if (!isHope && !/특기\s*사항|종합\s*의견/.test(h)) return;
                             if (getCellValue(row.getCell(colNumber)).trim()) return;
@@ -1242,8 +1331,7 @@
         }
 
         async function wfParseRoster(file) {
-            const wb = new ExcelJS.Workbook();
-            await wb.xlsx.load(await file.arrayBuffer());
+            const wb = await loadWorkbook(await file.arrayBuffer());
             const ws = wb.worksheets[0];
             const col = {};
             ws.getRow(1).eachCell((cell, n) => {
