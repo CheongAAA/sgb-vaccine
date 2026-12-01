@@ -278,14 +278,14 @@
             { re: /수상(?!\s*(안전|스키|레저|구조|생활|택시|버스|가옥|한|해|쩍|술|비행|태양광))/g, sev: 'error', label: '수상', rec: '수상 사실은 수상경력에만 기재. 관련 내용 삭제' },
             { re: /올림피아드/g, sev: 'error', label: '올림피아드', rec: '대회 관련 내용 삭제' },
             { re: /(장관|시장|도지사|교육감|구청장|군수|국회의원)상|표창장?|감사장|공로상/g, sev: 'error', label: '교외상', rec: '교외상(표창장·감사장·공로상 포함)은 기재 불가. 삭제' },
-            { re: /TOEIC|TOEFL|TEPS|TOEIC\s*Speaking|OPIc|HSK|JPT|JLPT|DELF|DALF|토익|토플|텝스|한자\s*능력\s*검정|한자\s*급수|한국사\s*능력\s*검정/gi, sev: 'error', label: '공인어학·검정시험', rec: '공인어학시험·인증시험 참여 사실·성적 기재 불가. 삭제' },
-            { re: /인증\s*시험|검정\s*시험|급수\s*시험/g, sev: 'error', label: '인증시험', rec: '교내·외 인증시험 참여 사실·성적 기재 불가. 삭제' },
-            { re: /자격증|자격\s*취득/g, sev: 'error', label: '자격증', rec: '자격증 명칭 및 취득 사실 기재 불가. 삭제' },
-            { re: /특허|실용\s*신안|상표\s*등록|디자인\s*등록|출원/g, sev: 'error', label: '지식재산권', rec: '특허·실용신안·상표·디자인 출원·등록 사실 기재 불가. 삭제' },
+            { re: /TOEIC|TOEFL|TEPS|TOEIC\s*Speaking|OPIc|HSK|JPT|JLPT|DELF|DALF|토익|토플|텝스|한자\s*능력\s*검정|한자\s*급수|한국사\s*능력\s*검정/gi, sev: 'error', ctx: true, label: '공인어학·검정시험', rec: '공인어학시험·인증시험 참여 사실·성적 기재 불가. 삭제' },
+            { re: /인증\s*시험|검정\s*시험|급수\s*시험/g, sev: 'error', ctx: true, label: '인증시험', rec: '교내·외 인증시험 참여 사실·성적 기재 불가. 삭제' },
+            { re: /자격증|자격\s*취득/g, sev: 'error', ctx: true, label: '자격증', rec: '자격증 명칭 및 취득 사실 기재 불가. 삭제' },
+            { re: /특허|실용\s*신안|상표\s*등록|디자인\s*등록|출원/g, sev: 'error', ctx: true, label: '지식재산권', rec: '특허·실용신안·상표·디자인 출원·등록 사실 기재 불가. 삭제' },
             { re: /소?논문|학회|학술지|학회지/g, sev: 'error', label: '논문·학회', rec: '논문(소논문 포함)·학회 발표·투고 사실 기재 불가. 삭제' },
             { re: /출간|출판(하|했|한|함|을)/g, sev: 'error', label: '도서 출간', rec: '도서 출간 사실 기재 불가. 삭제' },
-            { re: /장학(생|금)/g, sev: 'error', label: '장학', rec: '장학생·장학금 관련 내용 기재 불가. 삭제' },
-            { re: /어학\s*연수/g, sev: 'error', label: '어학연수', rec: '어학연수 등 해외 활동 실적 기재 불가. 삭제' },
+            { re: /장학(생|금)/g, sev: 'error', ctx: true, label: '장학', rec: '장학생·장학금 관련 내용 기재 불가. 삭제' },
+            { re: /어학\s*연수/g, sev: 'error', ctx: true, label: '어학연수', rec: '어학연수 등 해외 활동 실적 기재 불가. 삭제' },
             { re: /해외/g, sev: 'review', label: '해외', rec: '해외 봉사·어학연수 등 해외 활동 실적이면 삭제' },
             { re: /방과\s*후/g, sev: 'error', label: '방과후학교', rec: '방과후학교 활동은 세특·행특 등에 기재 불가. 삭제' },
             { re: /K-?MOOC|MOOC|KOCW/gi, sev: 'error', label: 'MOOC', rec: 'K-MOOC·MOOC·KOCW 이수 내용 기재 불가. 삭제' },
@@ -297,6 +297,18 @@
             { re: /발명\s*교육\s*센터/g, sev: 'review', label: '발명교육센터', rec: '발명교육센터 수료는 기술·가정 또는 과학 세특에만, 센터명 없이 기재' },
             { re: /특별\s*교육(?=\s*(을|이수))|심리\s*치료/g, sev: 'review', label: '학폭 특별교육·심리치료', rec: '학교폭력 가해학생의 특별교육 이수·심리치료 사실은 입력 불가. 해당하면 삭제' }
         ];
+        // 금지 어휘가 학생 본인의 실적이 아니라 탐색·조사 대상으로 쓰였는지 보는 문맥 (ctx: true 규칙에만 적용)
+        // 예: '면허 자격 취득을 위한 국가시험 과정', '군 장학생 전형', '특허 출원 절차를 조사함'
+        const EXPLORE_AFTER_RE = /^[^.]{0,6}?(을|를|에)?\s*(위한|위해|대한|대해|관한|관련|전형|과정|제도|절차|요건|조건|방법|종류|기준|정보|진로|직업|직무|분야|탐색|조사|알아|소개|비교|분석|대조|이해|조건)/;
+        const EXPLORE_BEFORE_RE = /(군|국가|기업|공공|각종|다양한|관련|대학의?|직업별?)\s*$/;
+        // 학생 본인의 취득·선발을 말하는 표현이 바로 뒤에 오면 탐색 문맥이어도 오류 유지
+        const OWN_AFTER_RE = /^\s*(으로|을|를|이|가|에)?\s*(선발|선정|합격|취득|획득|수혜|받|따|보유)(함|했|하였|하여|해|됨|되|음|은|았|고|아|한\s*(사실|경험))/;
+        function isExploreContext(text, index, word) {
+            const after = text.slice(index + word.length, index + word.length + 20);
+            const before = text.slice(Math.max(0, index - 6), index);
+            if (OWN_AFTER_RE.test(after)) return false;
+            return EXPLORE_AFTER_RE.test(after) || EXPLORE_BEFORE_RE.test(before);
+        }
         // 영문 허용 목록 (기재요령·학교 점검표 예시 CEO, PD, UCC, IT, POP, CF, TV, PAPS, SNS, PPT, AI + 부득이한 일반 약어)
         const ALLOWED_ENGLISH = new Set(['CEO', 'PD', 'UCC', 'SNS', 'AI', 'IT', 'ICT', 'POP', 'CF', 'TV', 'PAPS', 'PPT', 'PC', 'QR', 'DNA', 'RNA', 'CPR', 'VR', 'AR', 'SW', 'LED', 'USB', 'GPS', 'pH', 'OX']);
         const UNIT_RE = /^(mm|cm|m|km|mg|g|kg|mL|ml|L|Hz|kHz|V|W|kW|A|J|N|Pa|kcal|cal|s|ms)$/;
@@ -360,13 +372,22 @@
 
             // 3. 기재 금지 어휘 (독서는 도서명·저자명 속 대학명·상호명 허용)
             const englishCaught = new Set();
-            const errWords = [], reviewWords = [], errRecs = [], reviewRecs = [];
+            const errWords = [], reviewWords = [], errRecs = [], reviewRecs = [], ctxWords = [];
             PROHIBITED_RULES.forEach(rule => {
                 if (area && area.key === '독서' && ['대학명', '기관명', '사교육·상호명'].includes(rule.label)) return;
                 if (area && area.key === '수상' && ['대회', '수상', '올림피아드'].includes(rule.label)) return; // 수상경력 항목 자체
                 if (area && area.key === '봉사' && rule.label === '기관명') return;                          // 봉사 장소·주관기관명은 구체적으로 입력
-                const m = text.match(rule.re);
+                let m = text.match(rule.re);
                 if (!m) return;
+                if (rule.ctx && rule.sev === 'error') {
+                    // 탐색·조사 대상으로 쓰인 경우는 '검토 필요'로 낮춤
+                    const own = [];
+                    for (const mm of text.matchAll(rule.re)) {
+                        if (isExploreContext(text, mm.index, mm[0])) ctxWords.push(mm[0].trim()); else own.push(mm[0]);
+                    }
+                    if (!own.length) return;
+                    m = own;
+                }
                 m.forEach(w => { if (/[A-Za-z]/.test(w)) w.split(/[^A-Za-z]+/).forEach(t => t && englishCaught.add(t.toUpperCase())); });
                 const words = [...new Set(m.map(w => w.trim()))].join(', ');
                 if (rule.sev === 'error') { errWords.push(words); errRecs.push(rule.rec); }
@@ -374,6 +395,8 @@
             });
             if (errWords.length) add('error', `[기재 금지 어휘] ${errWords.join(', ')}`, errRecs.join(' / '));
             if (reviewWords.length) add('review', `[기관명·활동 확인] ${reviewWords.join(', ')}`, reviewRecs.join(' / '));
+            if (ctxWords.length) add('review', `[금지 어휘 문맥 확인] ${[...new Set(ctxWords)].join(', ')}`,
+                '진로 탐색·조사 대상(전형·과정·제도 등)으로 쓰인 것으로 보여 오류에서 제외함. 학생 본인의 장학생 선발·자격 취득·특허 출원 등 사실이면 삭제');
 
             // 4. 이중 공백 (전역 정규식 .test()의 lastIndex 문제를 피하려고 비전역 정규식 사용)
             if (/ {2,}/.test(text)) add('error', '[서식 오류] 연속된 띄어쓰기(이중 공백)', '단일 공백으로 수정');
@@ -716,34 +739,88 @@
             }
         }
 
-        // 결과를 HTML 테이블로 렌더링하는 함수
+        // 결과를 HTML 테이블로 렌더링하는 함수 (등급별 보기·열 머리글 클릭 정렬)
+        const resultView = {}; // containerId → { data, emptyId, sev: 'all'|'error'|'review', sortKey, sortDir }
+        const SORT_COLS = [
+            { key: 'studentId', label: '학생이름/학번', width: '180px' },
+            { key: 'cellLocation', label: '영역(셀위치)', width: '120px' },
+            { key: 'severity', label: '등급', width: '90px' },
+            { key: 'errorType', label: '발견된 오류 유형' },
+            { key: 'recommendation', label: '수정 권장사항', sortable: false }
+        ];
+        const SEV_ORDER = { error: 0, review: 1 };
+        function resultCompare(key) {
+            if (key === 'severity') return (a, b) => (SEV_ORDER[a.severity] || 0) - (SEV_ORDER[b.severity] || 0);
+            return (a, b) => String(a[key] || '').localeCompare(String(b[key] || ''), 'ko', { numeric: true });
+        }
         function renderResultTable(data, containerId, emptyId) {
+            const prev = resultView[containerId];
+            resultView[containerId] = { data, emptyId, sev: prev ? prev.sev : 'all', sortKey: prev ? prev.sortKey : '', sortDir: prev ? prev.sortDir : 1 };
+            drawResultTable(containerId);
+        }
+        function setResultView(containerId, patch) {
+            const v = resultView[containerId];
+            if (!v) return;
+            if (patch.sortKey !== undefined) {
+                if (v.sortKey === patch.sortKey) { v.sortDir = -v.sortDir; if (v.sortDir === 1) v.sortKey = ''; } // 오름 → 내림 → 원래 순서
+                else { v.sortKey = patch.sortKey; v.sortDir = 1; }
+            }
+            if (patch.sev) v.sev = patch.sev;
+            drawResultTable(containerId);
+        }
+        function drawResultTable(containerId) {
+            const v = resultView[containerId];
+            const data = v.data;
             const container = document.getElementById(containerId);
-            const emptyMsg = document.getElementById(emptyId);
-            
+            const emptyMsg = document.getElementById(v.emptyId);
+            let toolbar = document.getElementById(containerId + 'Toolbar');
+            if (!toolbar) {
+                toolbar = document.createElement('div');
+                toolbar.id = containerId + 'Toolbar';
+                toolbar.className = 'flex flex-wrap items-center gap-2 mb-2 text-sm';
+                container.parentNode.insertBefore(toolbar, container);
+            }
+
             if (data.length === 0) {
                 container.classList.add('hidden');
+                toolbar.classList.add('hidden');
                 emptyMsg.classList.remove('hidden');
                 return;
             }
 
             container.classList.remove('hidden');
+            toolbar.classList.remove('hidden');
             emptyMsg.classList.add('hidden');
 
+            // 등급별 보기 버튼
+            const nErr = data.filter(r => r.severity !== 'review').length, nRev = data.length - nErr;
+            const btn = (sev, label, n, on, off) => `<button type="button" data-sev="${sev}" class="px-3 py-1 rounded-full border ${v.sev === sev ? on : off}">${label} ${n}</button>`;
+            toolbar.innerHTML = '<span class="text-gray-500 mr-1">보기:</span>'
+                + btn('all', '전체', data.length, 'bg-gray-800 text-white border-gray-800', 'bg-white text-gray-700 border-gray-300')
+                + btn('error', '오류', nErr, 'bg-red-600 text-white border-red-600', 'bg-white text-red-700 border-red-200')
+                + btn('review', '검토 필요', nRev, 'bg-amber-500 text-white border-amber-500', 'bg-white text-amber-800 border-amber-200')
+                + '<span class="text-gray-400 ml-2 text-xs">열 제목을 누르면 정렬됩니다</span>';
+            toolbar.querySelectorAll('button[data-sev]').forEach(b => b.addEventListener('click', () => setResultView(containerId, { sev: b.dataset.sev })));
+
+            let rows = data.filter(r => v.sev === 'all' || (v.sev === 'review' ? r.severity === 'review' : r.severity !== 'review'));
+            if (v.sortKey) {
+                const cmp = resultCompare(v.sortKey);
+                rows = rows.map((r, i) => [r, i]).sort((x, y) => cmp(x[0], y[0]) * v.sortDir || x[1] - y[1]).map(x => x[0]);
+            }
+
             let html = '<table><thead><tr>';
-            // 영역(셀위치)의 폭을 줄이고, 원본 텍스트 열을 삭제합니다.
-            html += '<th style="width: 180px;">학생이름/학번</th>';
-            html += '<th style="width: 120px;">영역(셀위치)</th>'; 
-            html += '<th style="width: 90px;">등급</th>';
-            html += '<th>발견된 오류 유형</th>';
-            html += '<th>수정 권장사항</th>';
+            SORT_COLS.forEach(c => {
+                const w = c.width ? ` style="width: ${c.width};"` : '';
+                if (c.sortable === false) { html += `<th${w}>${c.label}</th>`; return; }
+                const arrow = v.sortKey === c.key ? (v.sortDir === 1 ? ' ▲' : ' ▼') : '';
+                html += `<th${w} data-sort="${c.key}" class="cursor-pointer select-none hover:bg-slate-200" title="눌러서 정렬">${c.label}<span class="text-blue-600">${arrow}</span></th>`;
+            });
             html += '</tr></thead><tbody>';
 
-            data.forEach((row, idx) => {
+            rows.forEach(row => {
                 html += '<tr>';
-                html += `<td>${row.studentId}</td>`;
-                html += `<td>${row.cellLocation}</td>`;
-                // 원본 텍스트 렌더링 삭제됨
+                html += `<td>${esc(row.studentId)}</td>`;
+                html += `<td>${esc(row.cellLocation)}</td>`;
                 html += row.severity === 'review'
                     ? '<td><span class="text-xs px-2 py-1 rounded-full bg-amber-100 text-amber-800 whitespace-nowrap">검토 필요</span></td>'
                     : '<td><span class="text-xs px-2 py-1 rounded-full bg-red-100 text-red-700 whitespace-nowrap">오류</span></td>';
@@ -751,8 +828,10 @@
                 html += `<td>${row.recommendation}</td>`;
                 html += '</tr>';
             });
+            if (!rows.length) html += '<tr><td colspan="5" class="text-center text-gray-500 py-6">이 등급에 해당하는 항목이 없습니다.</td></tr>';
             html += '</tbody></table>';
             container.innerHTML = html;
+            container.querySelectorAll('th[data-sort]').forEach(th => th.addEventListener('click', () => setResultView(containerId, { sortKey: th.dataset.sort })));
         }
 
         function showToast(message) {
