@@ -66,9 +66,10 @@
         <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-200">
             <h2 class="text-lg font-semibold mb-2 flex items-center gap-2">
                 <span class="bg-gray-100 text-gray-700 px-2 py-1 rounded text-sm">선택</span>
-                2. 창체 운영계획 파일 (.xlsx, .pdf)
+                2. 창체 운영계획 파일 (.hwpx, .xlsx, .pdf)
             </h2>
-            <input type="file" id="planFile" accept=".xlsx, .pdf" class="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-semibold file:bg-gray-50 file:text-gray-700 hover:file:bg-gray-100 cursor-pointer border rounded-md">
+            <p class="text-xs text-gray-500 mb-2">한글(.hwpx) 파일을 권장합니다. 표에서 실시일과 행사명을 그대로 읽어 날짜까지 대조합니다. (.hwp는 한글에서 '다른 이름으로 저장 → .hwpx'로 바꿔 주세요)</p>
+            <input type="file" id="planFile" accept=".hwpx, .xlsx, .pdf" class="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-semibold file:bg-gray-50 file:text-gray-700 hover:file:bg-gray-100 cursor-pointer border rounded-md">
             <p id="planStatus" class="text-sm text-gray-500 mt-2 hidden">✅ 운영계획 로드 완료</p>
         </div>
     </div>
@@ -253,6 +254,7 @@
         let selectedWorksheet = null;
         let planData = [];
         let planHeaders = {}; // 컬럼명-인덱스 매핑
+        let planEvents = [];  // 운영계획 행사 [{ name, key, dates:Set('YYYY.MM.DD.'), award, re }]
         
         let generalResults = [];
         let planResults = [];
@@ -579,6 +581,155 @@
                     try { ws.mergeCells(m.s.r + 1, m.s.c + 1, m.e.r + 1, m.e.c + 1); } catch (e) { /* 겹치는 병합은 무시 */ }
                 });
             });
+            return out;
+        }
+
+        // =====================================================================
+        // 창체 운영계획: 행사명·실시일 읽기와 생기부 문장 대조
+        // =====================================================================
+        const AWARD_EVENT_RE = /(대회|경진|경연|공모전|수상|상장|[가-힣]{2,}상$)/;
+        const pad2 = n => String(n).padStart(2, '0');
+        // 기준 학년도: 3~12월은 그해, 1~2월은 다음 해
+        function planYearFor(month, baseYear) { return month <= 2 ? baseYear + 1 : baseYear; }
+        function guessBaseYear() { const d = new Date(); return d.getMonth() + 1 >= 3 ? d.getFullYear() : d.getFullYear() - 1; }
+        // '3.3', '7.7~9', '5월 22일', '7월7일 ~9일', '7월7일~7월9일', '2026.3.3.' → ['2026.03.03.', ...]. '1학기' 등은 []
+        function parsePlanDates(str, baseYear) {
+            const t = String(str || '').replace(/\s+/g, '');
+            const m = t.match(/(?:(20\d{2})[.년-])?(\d{1,2})[.월-](\d{1,2})일?\.?(?:[~∼\-–](?:(\d{1,2})[.월])?(\d{1,2})일?)?/);
+            if (!m) return [];
+            const mon = +m[2], day = +m[3];
+            if (mon < 1 || mon > 12 || day < 1 || day > 31) return [];
+            const y = m[1] ? +m[1] : planYearFor(mon, baseYear);
+            const out = [];
+            const endMon = m[4] ? +m[4] : mon, endDay = m[5] ? +m[5] : day;
+            const start = new Date(y, mon - 1, day), end = new Date(endMon < mon ? y + 1 : y, endMon - 1, endDay);
+            for (let d = new Date(start), i = 0; d <= end && i < 31; d.setDate(d.getDate() + 1), i++)
+                out.push(`${d.getFullYear()}.${pad2(d.getMonth() + 1)}.${pad2(d.getDate())}.`);
+            return out.length ? out : [`${y}.${pad2(mon)}.${pad2(day)}.`];
+        }
+        // '사이버폭력예방교육1, 노동인권교육2' → ['사이버폭력예방교육', '노동인권교육'] (뒤에 붙은 시간 숫자 제거)
+        function splitPlanNames(content) {
+            return String(content || '').split(/[,，\n]/)
+                .map(x => x.replace(/^(\d+\s+)+/, '').replace(/(\s*\d+)+$/, '').replace(/\s+/g, ' ').trim())
+                .filter(x => x.replace(/[\d\s.\-]/g, '').length >= 2);
+        }
+        // planData → planEvents (같은 행사명은 날짜를 합침, 긴 이름부터 찾도록 정렬)
+        function buildPlanEvents(rows, baseYear) {
+            const map = new Map();
+            rows.forEach(r => {
+                const dates = r.dateObj instanceof Date ? [formatDate(r.dateObj)] : parsePlanDates(r.dateStr, baseYear);
+                splitPlanNames(r.eventName).forEach(name => {
+                    if (!map.has(name)) map.set(name, { name, key: name.replace(/\s+/g, ''), dates: new Set(), award: false });
+                    const ev = map.get(name);
+                    dates.forEach(d => ev.dates.add(d));
+                    const aw = String(r.award || '').trim().toLowerCase();
+                    if (['o', 'y', 'yes', 'true', '1', '수상'].includes(aw) || AWARD_EVENT_RE.test(name)) ev.award = true;
+                });
+            });
+            const esc = c => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            return [...map.values()].filter(ev => ev.key.length >= 2)
+                .map(ev => ({ ...ev, re: new RegExp([...ev.key].map(esc).join('\\s*'), 'g') }))
+                .sort((a, b) => b.key.length - a.key.length);
+        }
+        // 한글(.hwpx) 운영계획: 표마다 '실시일'·'내용' 열을 찾아 행을 읽음 (병합 칸은 아래 행까지 채움)
+        function parseHwpxPlan(arrayBuffer) {
+            if (typeof XLSX === 'undefined' || !XLSX.CFB) throw new Error('hwpx 읽기 도구를 불러오지 못했습니다.');
+            const cfb = XLSX.CFB.read(new Uint8Array(arrayBuffer), { type: 'array' });
+            const secs = cfb.FullPaths.map((p, i) => ({ p, i, n: (p.match(/section(\d+)\.xml$/i) || [])[1] }))
+                .filter(x => x.n !== undefined).sort((a, b) => a.n - b.n);
+            if (!secs.length) throw new Error('hwpx 본문(section)을 찾지 못했습니다.');
+            const kids = (el, name) => Array.from(el.children).filter(c => c.localName === name);
+            const cellText = tc => {
+                const out = [];
+                const walk = el => {
+                    for (const c of el.children) {
+                        if (c.localName === 'tbl') continue;          // 칸 안의 표는 건너뜀
+                        if (c.localName === 'p') out.push(Array.from(c.getElementsByTagNameNS('*', 't')).map(t => t.textContent).join(''));
+                        else walk(c);
+                    }
+                };
+                walk(tc);
+                return out.join('\n').trim();
+            };
+            const rows = [];
+            let allText = '';
+            secs.forEach(({ i }) => {
+                const xml = new TextDecoder('utf-8').decode(cfb.FileIndex[i].content);
+                const doc = new DOMParser().parseFromString(xml, 'application/xml');
+                allText += doc.documentElement.textContent.slice(0, 3000);
+                Array.from(doc.getElementsByTagNameNS('*', 'tbl')).forEach(tbl => {
+                    const grid = [];
+                    kids(tbl, 'tr').forEach(tr => kids(tr, 'tc').forEach(tc => {
+                        const addr = kids(tc, 'cellAddr')[0], span = kids(tc, 'cellSpan')[0];
+                        if (!addr) return;
+                        const r0 = +addr.getAttribute('rowAddr'), c0 = +addr.getAttribute('colAddr');
+                        const rs = span ? +span.getAttribute('rowSpan') || 1 : 1, cs = span ? +span.getAttribute('colSpan') || 1 : 1;
+                        const txt = cellText(tc);
+                        for (let r = r0; r < r0 + rs; r++) for (let c = c0; c < c0 + cs; c++) (grid[r] = grid[r] || [])[c] = txt;
+                    }));
+                    const norm = v => String(v || '').replace(/\s+/g, '');
+                    const h = grid.findIndex(row => row && row.some(v => norm(v) === '실시일') && row.some(v => norm(v).startsWith('내용')));
+                    if (h === -1) return;
+                    const dateCol = grid[h].findIndex(v => norm(v) === '실시일');
+                    const contentCol = grid[h].findIndex(v => norm(v).startsWith('내용'));
+                    for (let r = h + 1; r < grid.length; r++) {
+                        const row = grid[r];
+                        if (!row || row[contentCol] === grid[h][contentCol]) continue;         // 두 줄 머리글
+                        if (row.some(v => /^(소계|계|합계)$/.test(norm(v)))) continue;
+                        if (!norm(row[contentCol])) continue;
+                        rows.push({ eventName: row[contentCol], dateStr: row[dateCol] || '', dateObj: null, award: '' });
+                    }
+                });
+            });
+            const y = allText.match(/(20\d{2})\s*학년도/);
+            return { rows, baseYear: y ? +y[1] : guessBaseYear() };
+        }
+        function setPlan(rows, baseYear, label) {
+            planData = rows;
+            planEvents = buildPlanEvents(rows, baseYear);
+            const dated = planEvents.filter(ev => ev.dates.size).length;
+            elPlanStatus.innerHTML = `✅ 운영계획 ${label} 로드 완료 (행사명 ${planEvents.length}개, 날짜 확인 가능 ${dated}개, ${baseYear}학년도 기준)`
+                + (label === 'PDF' ? '<br><span class="text-xs text-orange-500 mt-1 block">⚠️ PDF는 표의 날짜와 행사명을 정확히 짝지을 수 없어 행사명 띄어쓰기만 대조합니다. 날짜까지 대조하려면 한글(.hwpx) 파일을 올려 주세요.</span>' : '');
+            elPlanStatus.classList.remove('hidden');
+        }
+        // 생기부 한 칸을 운영계획과 대조 → [{severity, errorType, recommendation}]
+        const PLAN_AREAS = ['자율', '동아리', '진로', '봉사'];
+        function checkPlanText(text) {
+            const out = [], seen = new Set();
+            const add = (severity, errorType, recommendation) => { if (seen.has(errorType)) return; seen.add(errorType); out.push({ severity, errorType, recommendation }); };
+            const dateAt = pos => {
+                const m = text.slice(pos).match(/^\s*\(\s*(20\d{2})\s*\.\s*(\d{1,2})\s*\.\s*(\d{1,2})\s*\.?\s*([-~∼–])?/);
+                return m ? { d: `${m[1]}.${pad2(m[2])}.${pad2(m[3])}.`, range: !!m[4] } : null;
+            };
+            // 1. 행사명 찾기 (띄어쓰기 무시, 긴 이름 먼저, 겹치는 짧은 이름은 제외)
+            const used = [], found = [];
+            planEvents.forEach(ev => {
+                ev.re.lastIndex = 0;
+                let m;
+                while ((m = ev.re.exec(text))) {
+                    const s = m.index, e = s + m[0].length;
+                    if (!used.some(([a, b]) => s < b && e > a)) { used.push([s, e]); found.push({ ev, s, e, raw: m[0] }); }
+                }
+            });
+            found.sort((a, b) => a.s - b.s).forEach(({ ev, e, raw }) => {
+                const dt = dateAt(e);
+                if (ev.award) add('error', `[기재 불가 행사(수상/대회)] '${ev.name}'`, '수상·대회 관련 행사는 수상경력 외 항목에 기재 불가 (관련 내용 삭제)');
+                if (raw !== ev.name) add(dt || ev.key.length >= 6 ? 'error' : 'review', `[행사명 띄어쓰기 오류] '${raw}' → '${ev.name}'`, `운영계획 행사명 '${ev.name}'에 맞춰 띄어쓰기까지 똑같이 입력`);
+                if (dt && !dt.range && ev.dates.size && !ev.dates.has(dt.d))
+                    add('error', `[행사 날짜 불일치] '${ev.name}' ${dt.d}`, `운영계획 실시일: ${[...ev.dates].slice(0, 5).join(', ')}${ev.dates.size > 5 ? ' …' : ''}`);
+            });
+            // 2. 날짜 앞에 운영계획 행사명이 없는 경우 (예: '인터넷 중독 예방(2026.03.06.)')
+            const dateRe = /\(\s*(20\d{2})\s*\.\s*(\d{1,2})\s*\.\s*(\d{1,2})\s*\.?\s*([-~∼–])?/g;
+            let dm;
+            while ((dm = dateRe.exec(text))) {
+                if (dm[4]) continue;                                                 // 기간(재임 기간 등)은 제외
+                const pos = dm.index, d = `${dm[1]}.${pad2(dm[2])}.${pad2(dm[3])}.`;
+                if (found.some(f => !text.slice(f.e, pos).trim())) continue;         // 바로 앞이 운영계획 행사명
+                const onDate = planEvents.filter(ev => ev.dates.has(d));
+                const before = text.slice(Math.max(0, pos - 25), pos).split(/[.,·]\s/).pop().trim();
+                if (onDate.length) add('error', `[행사명 불일치] '${before}(${d})'`, `운영계획의 ${d} 행사명: ${onDate.map(ev => `'${ev.name}'`).join(', ')}. 띄어쓰기까지 똑같이 입력`);
+                else if (planEvents.some(ev => ev.dates.size)) add('review', `[운영계획에 없는 날짜] '${before}(${d})'`, '운영계획에 없는 실시일. 행사명과 날짜가 맞는지 확인');
+            }
             return out;
         }
 
@@ -942,14 +1093,26 @@
         elPlanFile.addEventListener('change', async (e) => {
             const file = e.target.files[0];
             if (!file) {
-                planData = [];
+                planData = []; planEvents = [];
                 elPlanStatus.classList.add('hidden');
                 return;
             }
 
             const fileName = file.name.toLowerCase();
 
-            if (fileName.endsWith('.pdf')) {
+            if (fileName.endsWith('.hwpx')) {
+                try {
+                    const { rows, baseYear } = parseHwpxPlan(await file.arrayBuffer());
+                    if (!rows.length) throw new Error('표에서 실시일·내용 열을 찾지 못했습니다.');
+                    setPlan(rows, baseYear, '한글(.hwpx)');
+                } catch (err) {
+                    console.error(err);
+                    planData = []; planEvents = [];
+                    alert('한글(.hwpx) 운영계획을 읽지 못했습니다. 표에 \'실시일\'과 \'내용\' 열이 있는지 확인해 주세요.\n' + err.message);
+                }
+            } else if (fileName.endsWith('.hwp')) {
+                alert("한글 .hwp 파일은 바로 읽을 수 없습니다. 한글에서 '다른 이름으로 저장'으로 .hwpx 형식으로 저장한 뒤 올려 주세요.");
+            } else if (fileName.endsWith('.pdf')) {
                 try {
                     const arrayBuffer = await file.arrayBuffer();
                     const typedarray = new Uint8Array(arrayBuffer);
@@ -1002,8 +1165,9 @@
                             }
                         });
                     }
-                    elPlanStatus.innerHTML = `✅ 운영계획 PDF 로드 완료 (추론된 행사 ${planData.length}개)<br><span class="text-xs text-orange-500 mt-1 block">⚠️ PDF는 엑셀에 비해 추출이 부정확할 수 있습니다. 가급적 엑셀(.xlsx)을 권장합니다.</span>`;
-                    elPlanStatus.classList.remove('hidden');
+                    const yy = planData.map(p => p.eventName).join(' ').match(/(20\d{2})\s*학년도/);
+                    // PDF는 병합 칸 때문에 날짜·행사명이 다른 줄로 흩어져 잘못 짝지어지므로 행사명만 사용
+                    setPlan(planData.map(p => ({ ...p, dateStr: '', award: '' })), yy ? +yy[1] : guessBaseYear(), 'PDF');
                 } catch (err) {
                     console.error(err);
                     alert("PDF 파일을 읽는 중 오류가 발생했습니다.");
@@ -1043,12 +1207,11 @@
                         });
                     });
 
-                    elPlanStatus.innerHTML = `✅ 운영계획 엑셀 로드 완료 (총 ${planData.length}개 행사)`;
-                    elPlanStatus.classList.remove('hidden');
+                    setPlan(planData.filter(p => p.eventName), guessBaseYear(), '엑셀');
                 };
                 reader.readAsArrayBuffer(file);
             } else {
-                alert("지원하지 않는 파일 형식입니다. (.xlsx 또는 .pdf)");
+                alert("지원하지 않는 파일 형식입니다. (.hwpx, .xlsx, .pdf)");
             }
         });
 
@@ -1131,60 +1294,12 @@
                             if (r.severity === 'error') hasGeneralError = true; else hasReviewOnly = true;
                         });
 
-                        // 7. 창체 운영계획 교차 검증
-                        if (planData.length > 0) {
-                            const textNoSpaces = text.replace(/\s+/g, '');
-                            
-                            const textDates = (text.match(badDateRegex) || []).concat(text.match(anyDateRegex) || []);
-                            const textDatesNoSpace = textDates.map(d => d.replace(/\s+/g, ''));
-
-                            planData.forEach(plan => {
-                                if (!plan.eventName) return;
-                                const eventNoSpaces = plan.eventName.replace(/\s+/g, '');
-                                
-                                if (eventNoSpaces && textNoSpaces.includes(eventNoSpaces)) {
-                                    
-                                    const awardVal = String(plan.award).trim().toLowerCase();
-                                    const isAwardVal = ['o', 'y', 'yes', 'true', '1', '수상'].includes(awardVal);
-                                    const hasAwardKeyword = ['대회', '수상', '경연', '상장'].some(w => plan.eventName.includes(w));
-                                    
-                                    if (isAwardVal || hasAwardKeyword) {
-                                        planResults.push({
-                                            ...base, originalText: text, severity: 'error',
-                                            errorType: `[기재 불가 행사(수상/대회)] '${plan.eventName}'`,
-                                            recommendation: "해당 행사 관련 내용 생기부 기재 불가 (전체 삭제)"
-                                        });
-                                        hasPlanError = true;
-                                    }
-
-                                    if (!text.includes(plan.eventName)) {
-                                        planResults.push({
-                                            ...base, originalText: text, severity: 'error',
-                                            errorType: `[행사명 띄어쓰기 오류] (기준명: '${plan.eventName}')`,
-                                            recommendation: "운영계획과 100% 동일하게 띄어쓰기 맞춰 수정"
-                                        });
-                                        hasPlanError = true;
-                                    }
-
-                                    let fmtEventDate = "";
-                                    if (plan.dateObj) {
-                                        fmtEventDate = formatDate(plan.dateObj);
-                                    } else if (plan.dateStr) {
-                                        fmtEventDate = formatDate(plan.dateStr);
-                                    }
-
-                                    if (fmtEventDate && textDates.length > 0) {
-                                        const fmtDateNoSpace = fmtEventDate.replace(/\s+/g, '');
-                                        if (!textDatesNoSpace.includes(fmtDateNoSpace)) {
-                                            planResults.push({
-                                                ...base, originalText: text, severity: 'error',
-                                                errorType: `[행사 날짜 불일치] 행사('${plan.eventName}') 일자 누락/오기재`,
-                                                recommendation: `실제 행사 일자(${fmtEventDate})로 날짜 확인 및 수정`
-                                            });
-                                            hasPlanError = true;
-                                        }
-                                    }
-                                }
+                        // 7. 창체 운영계획 교차 검증 (창체 영역만: 행사명 띄어쓰기·실시일·수상/대회 행사)
+                        let hasPlanReview = false;
+                        if (planEvents.length && (!area || PLAN_AREAS.includes(area.key))) {
+                            checkPlanText(text).forEach(r => {
+                                planResults.push({ ...base, originalText: text, ...r });
+                                if (r.severity === 'error') hasPlanError = true; else hasPlanReview = true;
                             });
                         }
 
@@ -1192,7 +1307,7 @@
                             cell.fill = planMismatchFill;
                         } else if (hasGeneralError) {
                             cell.fill = highlightFill;
-                        } else if (hasReviewOnly) {
+                        } else if (hasReviewOnly || hasPlanReview) {
                             cell.fill = reviewFill;
                         }
                     });
