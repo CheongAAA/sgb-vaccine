@@ -245,6 +245,11 @@
         const NEG_TRAIT_RE = /(산만|부족|소극적|게으|불성실|공격적|거칠|무례|충동적|무기력|미흡|부정적|집중하지\s*못|자주\s*다투|잦은\s*지각|지각이\s*잦)/;
         const CLASS_WORD_RE = /학급(?!\s*(?:단위|대항|별|동아리|자치))|급우|(?<![가-힣0-9])반\s*(?:친구|아이|학생|전체|분위기)|우리\s*반/g; // 동아리 특기사항 속 학급 문맥 표현
         const CLASS_UNIT_CLUB_RE = /\d\s*[-–]\s*\d{1,2}\s*반|\d\s*학년\s*\d{1,2}\s*반|학급/; // 동아리명 괄호 속 학급 단위 표기
+        // 사전에 없는 표기 → 표준 표기 (오류). 필요하면 여기에 [틀린 표기, 바른 표기]를 추가
+        const MISSPELLINGS = [['패쓰', '패스'], ['리더쉽', '리더십'], ['메세지', '메시지'], ['몇일', '며칠'], ['금새', '금세'], ['역활', '역할'], ['희안', '희한'], ['왠만', '웬만']];
+        const MYEO_RE = /[가-힣]며(?=[\s,]|$)/g;   // 연결 어미 '-며' (며느리 등 제외)
+        // 관찰되지 않는 추상적 결과 서술 (예: '유대감을 형성함')
+        const ABSTRACT_PRED_RE = /(유대감|친밀감|공감대|소속감|연대감|신뢰감?|협동심|공동체\s*의식|우정|동료애|자신감|자존감)\s*(을|를|이|가)?\s*(형성|함양|쌓|키우|키움|키웠|길렀|기름|높이|높임|높였|다지|다짐|다졌|느끼|느낌|느꼈|갖게|가지게|생기|생김|깊어)[가-힣]*/g;
         const CHANGE_RE = /(개선|노력|변화|나아지|나아질|기대|가능성|발전|성장|향상|좋아지|극복|고쳐)/;
         // 서술형 종결이 명사형(~함, ~임, ~음)이 아닌지: '~했다.', '~한다.', '~합니다.', '~해요.' 등
         function nonNominalEnding(sentence) {
@@ -368,6 +373,21 @@
                 const bad = sentences.filter(nonNominalEnding).map(x => '…' + x.replace(/[\s.!?]+$/, '').slice(-8) + '.');
                 if (bad.length) add('error', `[종결 어미] ${bad.slice(0, 2).join(' ')}${bad.length > 2 ? ` 외 ${bad.length - 2}곳` : ''}`,
                     "명사형 어미(~함, ~임, ~음)로 종결. 예: '참여했다.' → '참여함.'");
+            }
+
+            // 12-1. 맞춤법: 사전에 없는 표기
+            const miss = MISSPELLINGS.filter(([w]) => text.includes(w));
+            if (miss.length) add('error', `[맞춤법 오류] ${miss.map(([w]) => `'${w}'`).join(', ')}`, miss.map(([w, r]) => `'${w}' → '${r}'`).join(', ') + '로 수정');
+
+            // 12-2. 한 문장 안 '-며' 3회 이상 반복, 12-3. 관찰 불가 추상 서술어
+            if (area && !['독서', '수상', '봉사'].includes(key)) {
+                const sentences = text.replace(/([.!?])\s+/g, '$1\n').split(/\n+/).map(x => x.trim()).filter(Boolean);
+                const myeo = sentences.map(x => (x.match(MYEO_RE) || []).length).filter(n => n >= 3);
+                if (myeo.length) add('review', `[연결 어미 반복] 한 문장에 '-며' ${Math.max(...myeo)}회${myeo.length > 1 ? ` (${myeo.length}문장)` : ''}`,
+                    "윤문 권고. 문장을 나누거나 '-고'·'-면서'·'-어' 등으로 바꿔 쓰기. 예: '~지키며 ~이어갔으며 ~어울리며' → '~지키고 ~이어감. ~어울리며 ~'");
+                const abs = [...new Set((text.match(ABSTRACT_PRED_RE) || []).map(w => w.trim()))];
+                if (abs.length) add('review', `[관찰 불가 서술] '${abs.join("', '")}'`,
+                    "내면·관계의 결과만 단정한 표현. 교사가 관찰한 구체적 행동으로 서술. 예: '유대감을 형성함' → '경기 후 패한 팀원을 먼저 격려하고 다음 작전을 함께 정리함'");
             }
 
             // 13. 임원 재임 기간 (학교 점검표 창-4)
