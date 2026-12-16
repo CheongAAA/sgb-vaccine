@@ -688,7 +688,7 @@
             return str;
         }
 
-        // 과목별 세특 작성 인원: 1학기·2학기 기록을 합쳐 센다 (같은 학생이 두 학기 모두 있으면 2건)
+        // 과목별 세특 작성 인원: 1학기·2학기를 합쳐 서로 다른 학생 수를 센다 (같은 학생이 두 학기 모두 있어도 1명)
         const SETEK_MIN_TOTAL = 10;
         const SEM_MARK_RE = /[(\[]?\s*([12])\s*학기\s*[)\]]?/g;
         function addSetekEntry(groups, subjectName, semesterValue, studentId, text) {
@@ -702,8 +702,8 @@
             if (semCol) sems.add(semCol[0]);
             if (!sems.size) for (const m of subjectName.matchAll(SEM_MARK_RE)) sems.add(m[1]);
             if (!sems.size) for (const m of text.matchAll(/(?:^|\n)\s*[(\[]?\s*([12])\s*학기\s*[)\]:]/g)) sems.add(m[1]);
-            if (sems.size) sems.forEach(sm => { g.entries.add(`${studentId}|${sm}`); g.sem[sm].add(studentId); });
-            else g.entries.add(`${studentId}|${text}`);
+            sems.forEach(sm => g.sem[sm].add(studentId));
+            g.entries.add(studentId);
         }
 
         // 공통: 학생 정보(학년, 반, 번호, 이름) 추출 및 포맷팅 헬퍼 함수
@@ -1359,7 +1359,7 @@
                     const bySem = (g.sem['1'].size || g.sem['2'].size) ? ` (1학기 ${g.sem['1'].size}명 · 2학기 ${g.sem['2'].size}명)` : '';
                     generalResults.push({ studentId: gid, cellLocation: `[${subj}]`, subject: subj, grade: '', cls: '', originalText: '', severity: 'review',
                         errorType: `[세특 작성 인원 확인] ${subj} ${total}명${bySem}`,
-                        recommendation: `교과 세특은 과목별로 1학기·2학기 합쳐 ${SETEK_MIN_TOTAL}명 이상 작성 (학교 점검 기준). 이 파일에 있는 기록만 센 값이므로 다른 반 파일까지 합쳐 ${SETEK_MIN_TOTAL}명 이상인지 확인` });
+                        recommendation: `교과 세특은 과목별로 1학기·2학기 합쳐 ${SETEK_MIN_TOTAL}명 이상 작성 (학교 점검 기준). 같은 학생이 두 학기 모두 있으면 1명. 이 파일에 있는 학생만 센 값이므로 다른 반 파일까지 합쳐 ${SETEK_MIN_TOTAL}명 이상인지 확인` });
                 });
 
                 // 요약 시트 추가 함수 (ExcelJS)
