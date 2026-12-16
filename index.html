@@ -688,6 +688,24 @@
             return str;
         }
 
+        // 과목별 세특 작성 인원: 1학기·2학기 기록을 합쳐 센다 (같은 학생이 두 학기 모두 있으면 2건)
+        const SETEK_MIN_TOTAL = 10;
+        const SEM_MARK_RE = /[(\[]?\s*([12])\s*학기\s*[)\]]?/g;
+        function addSetekEntry(groups, subjectName, semesterValue, studentId, text) {
+            // 과목명의 학기 표기·띄어쓰기는 빼고 묶음 ('국어(1학기)'와 '국 어'는 같은 과목)
+            const name = subjectName.replace(SEM_MARK_RE, '').replace(/\s+/g, ' ').trim() || subjectName.trim();
+            const key = name.replace(/\s+/g, '');
+            const g = groups[key] = groups[key] || { name, entries: new Set(), sem: { '1': new Set(), '2': new Set() } };
+            // 학기: 학기 열 → 과목명 → 문장 앞머리 '(1학기)' 표기 순으로 찾음
+            const sems = new Set();
+            const semCol = String(semesterValue || '').match(/[12]/);
+            if (semCol) sems.add(semCol[0]);
+            if (!sems.size) for (const m of subjectName.matchAll(SEM_MARK_RE)) sems.add(m[1]);
+            if (!sems.size) for (const m of text.matchAll(/(?:^|\n)\s*[(\[]?\s*([12])\s*학기\s*[)\]:]/g)) sems.add(m[1]);
+            if (sems.size) sems.forEach(sm => { g.entries.add(`${studentId}|${sm}`); g.sem[sm].add(studentId); });
+            else g.entries.add(`${studentId}|${text}`);
+        }
+
         // 공통: 학생 정보(학년, 반, 번호, 이름) 추출 및 포맷팅 헬퍼 함수
         function extractStudentInfo(worksheet) {
             let defaultGrade = "", defaultClass = "";
@@ -695,36 +713,60 @@
             let gradeColIdx = -1, classColIdx = -1, numColIdx = -1, nameColIdx = -1, subjectColIdx = -1;
             let headers = [];
 
+            // 머리글 줄 찾기: '번호(학번)'가 있는 첫 줄. 학생 문장 안의 '교과'·'영역'·'과목' 같은 낱말에
+            // 열 위치가 바뀌지 않도록 짧은 칸만 머리글로 보고, 머리글 줄(두 줄 머리글이면 다음 줄까지)에서만 열을 정함
+            let semesterColIdx = -1;
+            let firstKeywordRow = null;
+            const scanHeaderCells = row => {
+                const found = {};
+                row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+                    const val = getCellValue(cell).replace(/\s+/g, '');
+                    if (!val || val.length > 12) return;
+                    if (val === '학년' && !found.grade) found.grade = colNumber;
+                    if (val === '반' && !found.cls) found.cls = colNumber;
+                    if (val === '학기' && !found.sem) found.sem = colNumber;
+                    if ((val.includes('학번') || val === '번호') && !found.num) found.num = colNumber;
+                    if ((val.includes('이름') || val.includes('성명')) && !found.name) found.name = colNumber;
+                    if ((val.includes('과목') || val.includes('교과') || val.includes('영역')) && !found.subject) found.subject = colNumber;
+                });
+                return found;
+            };
+            const applyHeaderCells = (f, onlyMissing) => {
+                if (f.grade && (!onlyMissing || gradeColIdx === -1)) gradeColIdx = f.grade;
+                if (f.cls && (!onlyMissing || classColIdx === -1)) classColIdx = f.cls;
+                if (f.sem && (!onlyMissing || semesterColIdx === -1)) semesterColIdx = f.sem;
+                if (f.num && (!onlyMissing || numColIdx === -1)) numColIdx = f.num;
+                if (f.name && (!onlyMissing || nameColIdx === -1)) nameColIdx = f.name;
+                if (f.subject && (!onlyMissing || subjectColIdx === -1)) subjectColIdx = f.subject;
+            };
+
             for (let r = 1; r <= Math.min(worksheet.rowCount, 15); r++) {
                 let row = worksheet.getRow(r);
                 if (!row) continue;
 
-                let isHeaderRow = false;
-                row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
-                    let rawVal = getCellValue(cell);
-                    let val = rawVal.replace(/\s+/g, '');
-
-                    // 상단 메타데이터에서 "1학년 1반" 같은 텍스트 찾기
-                    let gcMatch = rawVal.match(/(\d+)학년\s*(\d+)반/);
-                    if (gcMatch) {
-                        defaultGrade = gcMatch[1];
-                        defaultClass = gcMatch[2];
-                    }
-
-                    if (val === '학년') { gradeColIdx = colNumber; isHeaderRow = true; }
-                    if (val === '반') { classColIdx = colNumber; isHeaderRow = true; }
-                    if (val.includes('학번') || val === '번호') { numColIdx = colNumber; isHeaderRow = true; }
-                    if (val.includes('이름') || val.includes('성명')) { nameColIdx = colNumber; isHeaderRow = true; }
-                    if (val.includes('과목') || val.includes('교과') || val.includes('영역')) { subjectColIdx = colNumber; isHeaderRow = true; }
+                // 상단 메타데이터에서 "1학년 1반" 같은 텍스트 찾기
+                row.eachCell({ includeEmpty: false }, cell => {
+                    const gcMatch = getCellValue(cell).match(/(\d+)학년\s*(\d+)반/);
+                    if (gcMatch) { defaultGrade = gcMatch[1]; defaultClass = gcMatch[2]; }
                 });
 
-                if (isHeaderRow && numColIdx !== -1 && headerRowIdx === -1) {
+                const found = scanHeaderCells(row);
+                if (!firstKeywordRow && Object.keys(found).length) firstKeywordRow = found;
+                if (found.num) {
                     headerRowIdx = r;
+                    applyHeaderCells(found, false);
                     row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
                         headers[colNumber] = getCellValue(cell);
                     });
+                    // 두 줄 머리글: 다음 줄에 있는 '영역'·'과목'·'학기' 칸도 반영
+                    if (r + 1 <= worksheet.rowCount) {
+                        const next = worksheet.getRow(r + 1);
+                        if (!/\d/.test(getCellValue(next.getCell(found.num)))) applyHeaderCells(scanHeaderCells(next), true);
+                    }
+                    break;
                 }
             }
+            if (headerRowIdx === -1 && firstKeywordRow) applyHeaderCells(firstKeywordRow, false);
 
             if (headerRowIdx === -1) headerRowIdx = 1;
 
@@ -741,13 +783,13 @@
                     headerRowIdx += 1;
                 }
             }
-            return { defaultGrade, defaultClass, headerRowIdx, gradeColIdx, classColIdx, numColIdx, nameColIdx, subjectColIdx, headers, headerWords };
+            return { defaultGrade, defaultClass, headerRowIdx, gradeColIdx, classColIdx, numColIdx, nameColIdx, subjectColIdx, semesterColIdx, headers, headerWords };
         }
 
         // 쪽 나눔이 있는 양식 정리: 쪽마다 반복되는 머리글 줄은 건너뛰고,
         // 학생 문장이 다음 쪽으로 넘어간 줄(번호·이름 없이 문장만 있는 줄)은 앞 학생의 같은 칸에 이어 붙임
         function analyzePagedRows(worksheet, info) {
-            const skip = new Set(), extra = new Map();
+            const skip = new Set(), extra = new Map(), owner = new Map();
             const isMaster = cell => !cell.isMerged || cell.master === cell;
             let lastStudentRow = null;
             for (let r = info.headerRowIdx + 1; r <= worksheet.rowCount; r++) {
@@ -759,6 +801,9 @@
                 const sd = formatStudentId(row, info);
                 if (sd.idStr || sd.name) { lastStudentRow = r; continue; }
                 if (!lastStudentRow) continue;
+                // 번호·이름은 비었지만 과목이나 학기 칸이 따로 채워진 줄은 앞 학생의 새 기록 (예: 같은 학생의 2학기 세특)
+                const ownValue = ci => { if (ci === -1) return false; const c = row.getCell(ci); return isMaster(c) && !!getCellValue(c).trim(); };
+                if (ownValue(info.subjectColIdx) || ownValue(info.semesterColIdx)) { owner.set(r, lastStudentRow); continue; }
                 const prev = worksheet.getRow(lastStudentRow);
                 row.eachCell({ includeEmpty: false }, (cell, colNumber) => {
                     if (!isMaster(cell)) return;
@@ -771,7 +816,7 @@
                     skip.add(r);
                 });
             }
-            return { skip, extra };
+            return { skip, extra, owner };
         }
 
         function formatStudentId(row, info) {
@@ -1168,7 +1213,7 @@
             generalResults = [];
             planResults = [];
             const inspectedStudentIds = new Set();
-            const setekBySubject = {};   // 과목별 세특 작성 학생 (학교 점검표 교-4)
+            const setekBySubject = {};   // 과목별 세특 작성 기록 (1·2학기 합쳐 10명 이상)
             const awardRows = [];        // 수상경력 행 (학교 점검표 수-2)
 
             // UI 렌더링 블로킹 방지를 위한 미세 딜레이
@@ -1189,11 +1234,14 @@
                     if (paged.skip.has(rowNumber)) return; // 반복 머리글·다음 쪽으로 넘어간 문장 줄
 
                     // 학생 식별자 및 과목명 추출
-                    let studentData = formatStudentId(row, info);
+                    // 번호·이름이 빈 줄이 앞 학생의 새 기록(예: 2학기 세특)이면 그 학생으로 봄
+                    const ownerRow = paged.owner.get(rowNumber);
+                    let studentData = formatStudentId(ownerRow ? selectedWorksheet.getRow(ownerRow) : row, info);
                     let studentId = studentData.fullName || `행(Row) ${rowNumber}`;
                     if (studentData.idStr || studentData.name) inspectedStudentIds.add(studentId);
 
                     let subjectName = subjectColIdx !== -1 ? getCellValue(row.getCell(subjectColIdx)) : '';
+                    const semesterValue = info.semesterColIdx !== -1 ? getCellValue(row.getCell(info.semesterColIdx)) : '';
                     
                     // ✨ 추가됨: 현재 행에서 이미 검사한 텍스트를 기억하여 중복 출력을 완벽히 차단
                     let seenTextsInRow = new Set();
@@ -1210,7 +1258,7 @@
                         // 병합된 칸은 대표(왼쪽 위) 칸에서 한 번만 검사
                         if (cell.isMerged && cell.master !== cell) return;
                         // 학년·반·번호·이름·과목(영역) 열은 특기사항이 아니므로 검사 제외 (병합된 경우 대표 칸 포함)
-                        if ([info.gradeColIdx, info.classColIdx, info.numColIdx, info.nameColIdx, subjectColIdx].some(ci => ci !== -1 && (ci === colNumber || row.getCell(ci).master === cell))) return;
+                        if ([info.gradeColIdx, info.classColIdx, info.numColIdx, info.nameColIdx, subjectColIdx, info.semesterColIdx].some(ci => ci !== -1 && (ci === colNumber || row.getCell(ci).master === cell))) return;
 
                         // ✨ 추가됨: 병합된 셀로 인해 똑같은 텍스트가 여러 번 들어오면 무시(Skip)
                         if (seenTextsInRow.has(text)) return;
@@ -1227,7 +1275,7 @@
 
                         // 1~10. 일반 기재요령 검사 (규칙은 inspectText 참고)
                         const area = areaOf(subjectName, colName);
-                        if (area && area.key === '세특' && subjectName) (setekBySubject[subjectName] = setekBySubject[subjectName] || new Set()).add(studentId);
+                        if (area && area.key === '세특' && subjectName) addSetekEntry(setekBySubject, subjectName, semesterValue, studentId, text);
                         inspectText(text, { area, subject: subjectName, colName, grade: studentData.g }).forEach(r => {
                             generalResults.push({ ...base, originalText: text, ...r });
                             if (r.severity === 'error') hasGeneralError = true; else hasReviewOnly = true;
@@ -1301,14 +1349,17 @@
                             recommendation: '수상 인원은 참가 학생의 20% 이내. 이 파일에 있는 수상자만 센 값이므로 학교 전체 기준으로 확인' });
                 });
 
-                // 13. 과목별 세특 작성 인원 (학교 점검표 교-4: 학기당 5명 이상)
-                Object.entries(setekBySubject).forEach(([subj, ids]) => {
+                // 13. 과목별 세특 작성 인원 (1학기·2학기 합쳐 10명 이상)
+                Object.values(setekBySubject).forEach(g => {
+                    const subj = g.name;
                     const gid = `(과목 전체) ${subj}`;
                     inspectedStudentIds.add(gid);
-                    if (ids.size >= 5) return;
+                    const total = g.entries.size;
+                    if (total >= SETEK_MIN_TOTAL) return;
+                    const bySem = (g.sem['1'].size || g.sem['2'].size) ? ` (1학기 ${g.sem['1'].size}명 · 2학기 ${g.sem['2'].size}명)` : '';
                     generalResults.push({ studentId: gid, cellLocation: `[${subj}]`, subject: subj, grade: '', cls: '', originalText: '', severity: 'review',
-                        errorType: `[세특 작성 인원 확인] ${subj} ${ids.size}명`,
-                        recommendation: '교과 세특은 과목별 학기당 5명 이상 작성 (학교 점검 기준). 다른 반 파일까지 합쳐 5명 이상인지 확인' });
+                        errorType: `[세특 작성 인원 확인] ${subj} ${total}명${bySem}`,
+                        recommendation: `교과 세특은 과목별로 1학기·2학기 합쳐 ${SETEK_MIN_TOTAL}명 이상 작성 (학교 점검 기준). 이 파일에 있는 기록만 센 값이므로 다른 반 파일까지 합쳐 ${SETEK_MIN_TOTAL}명 이상인지 확인` });
                 });
 
                 // 요약 시트 추가 함수 (ExcelJS)
