@@ -321,6 +321,8 @@
         function areaOf(subject, colName) {
             const s = `${subject || ''} ${colName || ''}`;
             if (/수상\s*명|수여\s*기관|참가\s*대상|수상\s*(연월일|일자)/.test(s)) return { key: '수상' };
+            // '세부능력 및 특기사항' 칸은 과목명에 '진로'·'자율' 등이 들어 있어도 교과 세특 ('진로와 직업' 등)
+            if (subject && /세부\s*능력/.test(colName || '')) return { key: '세특', limit: 500 };
             if (/행동\s*특성|종합\s*의견/.test(s)) return { key: '행특', limit: 300, required: true };
             if (/봉사/.test(s) && !/특기\s*사항/.test(s)) return { key: '봉사', limit: 50 };
             if (/인적|학적/.test(s)) return { key: '학적', limit: 500 };
@@ -804,6 +806,22 @@
             g.entries.add(studentId);
         }
 
+        // 머리글 줄에서 열 위치 찾기 (짧은 칸만 머리글로 봄)
+        function scanHeaderCells(row) {
+            const found = {};
+            row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+                const val = getCellValue(cell).replace(/\s+/g, '');
+                if (!val || val.length > 12) return;
+                if (val === '학년' && !found.grade) found.grade = colNumber;
+                if (val === '반' && !found.cls) found.cls = colNumber;
+                if (val === '학기' && !found.sem) found.sem = colNumber;
+                if ((val.includes('학번') || val === '번호') && !found.num) found.num = colNumber;
+                if ((val.includes('이름') || val.includes('성명')) && !found.name) found.name = colNumber;
+                if ((val.includes('과목') || val.includes('교과') || val.includes('영역')) && !found.subject) found.subject = colNumber;
+            });
+            return found;
+        }
+
         // 공통: 학생 정보(학년, 반, 번호, 이름) 추출 및 포맷팅 헬퍼 함수
         function extractStudentInfo(worksheet) {
             let defaultGrade = "", defaultClass = "";
@@ -815,20 +833,6 @@
             // 열 위치가 바뀌지 않도록 짧은 칸만 머리글로 보고, 머리글 줄(두 줄 머리글이면 다음 줄까지)에서만 열을 정함
             let semesterColIdx = -1;
             let firstKeywordRow = null;
-            const scanHeaderCells = row => {
-                const found = {};
-                row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
-                    const val = getCellValue(cell).replace(/\s+/g, '');
-                    if (!val || val.length > 12) return;
-                    if (val === '학년' && !found.grade) found.grade = colNumber;
-                    if (val === '반' && !found.cls) found.cls = colNumber;
-                    if (val === '학기' && !found.sem) found.sem = colNumber;
-                    if ((val.includes('학번') || val === '번호') && !found.num) found.num = colNumber;
-                    if ((val.includes('이름') || val.includes('성명')) && !found.name) found.name = colNumber;
-                    if ((val.includes('과목') || val.includes('교과') || val.includes('영역')) && !found.subject) found.subject = colNumber;
-                });
-                return found;
-            };
             const applyHeaderCells = (f, onlyMissing) => {
                 if (f.grade && (!onlyMissing || gradeColIdx === -1)) gradeColIdx = f.grade;
                 if (f.cls && (!onlyMissing || classColIdx === -1)) classColIdx = f.cls;
@@ -885,36 +889,60 @@
         }
 
         // 쪽 나눔이 있는 양식 정리: 쪽마다 반복되는 머리글 줄은 건너뛰고,
-        // 학생 문장이 다음 쪽으로 넘어간 줄(번호·이름 없이 문장만 있는 줄)은 앞 학생의 같은 칸에 이어 붙임
+        // 학생 문장이 다음 쪽으로 넘어간 줄(번호·이름 없이 문장만 있는 줄)은 앞 학생의 같은 칸에 이어 붙임.
+        // 쪽마다 열 위치가 달라질 수 있어서, 반복 머리글이 나오면 그 쪽의 열 위치를 다시 읽음 (rowInfo)
         function analyzePagedRows(worksheet, info) {
-            const skip = new Set(), extra = new Map(), owner = new Map();
+            const skip = new Set(), extra = new Map(), owner = new Map(), rowInfo = new Map();
             const isMaster = cell => !cell.isMerged || cell.master === cell;
-            let lastStudentRow = null;
+            const norm = v => String(v == null ? '' : v).replace(/\s+/g, '');
+            const ownValue = (row, ci) => { if (ci === -1) return ''; const c = row.getCell(ci); return isMaster(c) ? norm(getCellValue(c)) : ''; };
+            // 쪽 위·아래의 반 표시, 쪽 번호, 학교명, 출력일 같은 줄
+            const PAGE_META_RE = /^(\d+학년\d+반|[\d./]+|[가-힣]{2,20}학교|사용자명:?.*)$/;
+            let cur = info, lastStudentRow = null, lastInfo = null;
             for (let r = info.headerRowIdx + 1; r <= worksheet.rowCount; r++) {
                 const row = worksheet.getRow(r);
                 const vals = [];
-                row.eachCell({ includeEmpty: false }, cell => { const v = getCellValue(cell).replace(/\s+/g, ''); if (v) vals.push(v); });
+                row.eachCell({ includeEmpty: false }, cell => { const v = norm(getCellValue(cell)); if (v) vals.push(v); });
                 if (!vals.length) continue;
-                if (vals.some(v => v === '번호') || vals.every(v => info.headerWords.has(v))) { skip.add(r); continue; }
-                const sd = formatStudentId(row, info);
-                if (sd.idStr || sd.name) { lastStudentRow = r; continue; }
+                if (vals.some(v => v === '번호') || vals.every(v => info.headerWords.has(v))) {
+                    skip.add(r);
+                    const f = scanHeaderCells(row);
+                    if (f.num) {
+                        const headers = [];
+                        row.eachCell({ includeEmpty: true }, (cell, colNumber) => { headers[colNumber] = getCellValue(cell); });
+                        cur = { ...info, headerRowIdx: r, headers,
+                            gradeColIdx: f.grade || -1, classColIdx: f.cls || -1, semesterColIdx: f.sem || -1,
+                            numColIdx: f.num, nameColIdx: f.name || -1, subjectColIdx: f.subject || -1 };
+                    }
+                    continue;
+                }
+                if (vals.every(v => PAGE_META_RE.test(v))) { skip.add(r); continue; }
+                rowInfo.set(r, cur);
+                const sd = formatStudentId(row, cur);
+                if (sd.idStr || sd.name) { lastStudentRow = r; lastInfo = cur; continue; }
                 if (!lastStudentRow) continue;
-                // 번호·이름은 비었지만 과목이나 학기 칸이 따로 채워진 줄은 앞 학생의 새 기록 (예: 같은 학생의 2학기 세특)
-                const ownValue = ci => { if (ci === -1) return false; const c = row.getCell(ci); return isMaster(c) && !!getCellValue(c).trim(); };
-                if (ownValue(info.subjectColIdx) || ownValue(info.semesterColIdx)) { owner.set(r, lastStudentRow); continue; }
                 const prev = worksheet.getRow(lastStudentRow);
+                // 번호·이름은 비었지만 학기 칸이 채워졌거나 과목이 바뀐 줄은 앞 학생의 새 기록 (예: 같은 학생의 2학기 세특).
+                // 새 쪽 첫 줄에 과목명만 다시 찍힌 경우는 앞 문장이 이어진 것으로 봄
+                const subjHere = ownValue(row, cur.subjectColIdx);
+                const subjPrev = lastInfo.subjectColIdx !== -1 ? norm(getCellValue(prev.getCell(lastInfo.subjectColIdx))) : '';
+                if (ownValue(row, cur.semesterColIdx) || (subjHere && subjHere !== subjPrev)) { owner.set(r, lastStudentRow); continue; }
                 row.eachCell({ includeEmpty: false }, (cell, colNumber) => {
                     if (!isMaster(cell)) return;
                     const raw = cell.value == null ? '' : getCellValue(cell);
                     if (raw.trim().length < 5) return;
-                    const pc = prev.getCell(colNumber);
+                    // 쪽마다 열 위치가 다르면 같은 머리글의 열을 찾아 붙임
+                    let pcol = colNumber;
+                    const h = norm(cur.headers[colNumber]);
+                    if (h && lastInfo !== cur) { const m = lastInfo.headers.findIndex(x => norm(x) === h); if (m !== -1) pcol = m; }
+                    const pc = prev.getCell(pcol);
                     if (!isMaster(pc) || !getCellValue(pc)) return;
-                    const key = `${lastStudentRow}:${colNumber}`;
+                    const key = `${lastStudentRow}:${pcol}`;
                     extra.set(key, (extra.get(key) || '') + raw);
                     skip.add(r);
                 });
             }
-            return { skip, extra, owner };
+            return { skip, extra, owner, rowInfo };
         }
 
         function formatStudentId(row, info) {
@@ -923,10 +951,13 @@
             let n = info.numColIdx !== -1 ? getCellValue(row.getCell(info.numColIdx)) : '';
             let name = info.nameColIdx !== -1 ? getCellValue(row.getCell(info.nameColIdx)) : '';
 
-            g = String(g).replace(/\.0$/, '').replace(/\D/g, '');
-            c = String(c).replace(/\.0$/, '').replace(/\D/g, '');
-            n = String(n).replace(/\.0$/, '').replace(/\D/g, '');
+            // 숫자 칸에 '2학년 6반' 같은 쪽 머리 글자가 걸쳐 있으면 학생 번호로 보지 않음
+            const numOnly = (v, unit) => { const t = String(v).trim().replace(/\.0$/, ''); return new RegExp(`^\\d+\\s*(?:${unit})?$`).test(t) ? t.replace(/\D/g, '') : ''; };
+            g = numOnly(g, '학년') || String(info.defaultGrade || '');
+            c = numOnly(c, '반') || String(info.defaultClass || '');
+            n = numOnly(n, '번');
             name = String(name).trim();
+            if (/\d\s*(학년|반)/.test(name)) name = '';
 
             let idStr = "";
             
@@ -1322,8 +1353,6 @@
                 const info = extractStudentInfo(selectedWorksheet);
                 const paged = analyzePagedRows(selectedWorksheet, info);
                 const headerRowIdx = info.headerRowIdx;
-                const subjectColIdx = info.subjectColIdx;
-                const headers = info.headers;
 
                 // 데이터 행부터 순회
                 selectedWorksheet.eachRow((row, rowNumber) => {
@@ -1333,13 +1362,16 @@
 
                     // 학생 식별자 및 과목명 추출
                     // 번호·이름이 빈 줄이 앞 학생의 새 기록(예: 2학기 세특)이면 그 학생으로 봄
+                    const rinfo = paged.rowInfo.get(rowNumber) || info; // 이 줄이 있는 쪽의 열 위치
+                    const subjectColIdx = rinfo.subjectColIdx;
+                    const headers = rinfo.headers;
                     const ownerRow = paged.owner.get(rowNumber);
-                    let studentData = formatStudentId(ownerRow ? selectedWorksheet.getRow(ownerRow) : row, info);
+                    let studentData = ownerRow ? formatStudentId(selectedWorksheet.getRow(ownerRow), paged.rowInfo.get(ownerRow) || info) : formatStudentId(row, rinfo);
                     let studentId = studentData.fullName || `행(Row) ${rowNumber}`;
                     if (studentData.idStr || studentData.name) inspectedStudentIds.add(studentId);
 
                     let subjectName = subjectColIdx !== -1 ? getCellValue(row.getCell(subjectColIdx)) : '';
-                    const semesterValue = info.semesterColIdx !== -1 ? getCellValue(row.getCell(info.semesterColIdx)) : '';
+                    const semesterValue = rinfo.semesterColIdx !== -1 ? getCellValue(row.getCell(rinfo.semesterColIdx)) : '';
                     
                     // ✨ 추가됨: 현재 행에서 이미 검사한 텍스트를 기억하여 중복 출력을 완벽히 차단
                     let seenTextsInRow = new Set();
@@ -1356,7 +1388,7 @@
                         // 병합된 칸은 대표(왼쪽 위) 칸에서 한 번만 검사
                         if (cell.isMerged && cell.master !== cell) return;
                         // 학년·반·번호·이름·과목(영역) 열은 특기사항이 아니므로 검사 제외 (병합된 경우 대표 칸 포함)
-                        if ([info.gradeColIdx, info.classColIdx, info.numColIdx, info.nameColIdx, subjectColIdx, info.semesterColIdx].some(ci => ci !== -1 && (ci === colNumber || row.getCell(ci).master === cell))) return;
+                        if ([rinfo.gradeColIdx, rinfo.classColIdx, rinfo.numColIdx, rinfo.nameColIdx, subjectColIdx, rinfo.semesterColIdx].some(ci => ci !== -1 && (ci === colNumber || row.getCell(ci).master === cell))) return;
 
                         // ✨ 추가됨: 병합된 셀로 인해 똑같은 텍스트가 여러 번 들어오면 무시(Skip)
                         if (seenTextsInRow.has(text)) return;
@@ -1401,7 +1433,7 @@
                     if (studentData.idStr) {
                         headers.forEach((h, colNumber) => {
                             if (!h) return;
-                            const hc = selectedWorksheet.getRow(headerRowIdx).getCell(colNumber);
+                            const hc = selectedWorksheet.getRow(rinfo.headerRowIdx).getCell(colNumber);
                             if (hc.isMerged && hc.master !== hc) return; // 병합된 머리글은 한 번만
                             const isHope = /희망\s*분야/.test(h);
                             if (!isHope && !/특기\s*사항|종합\s*의견/.test(h)) return;
