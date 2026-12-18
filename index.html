@@ -248,7 +248,19 @@
         const CLASS_WORD_RE = /학급(?!\s*(?:단위|대항|별|동아리|자치))|급우|(?<![가-힣0-9])반\s*(?:친구|아이|학생|전체|분위기)|우리\s*반/g; // 동아리 특기사항 속 학급 문맥 표현
         const CLASS_UNIT_CLUB_RE = /\d\s*[-–]\s*\d{1,2}\s*반|\d\s*학년\s*\d{1,2}\s*반|학급/; // 동아리명 괄호 속 학급 단위 표기
         // 사전에 없는 표기 → 표준 표기 (오류). 필요하면 여기에 [틀린 표기, 바른 표기]를 추가
-        const MISSPELLINGS = [['패쓰', '패스'], ['리더쉽', '리더십'], ['메세지', '메시지'], ['몇일', '며칠'], ['금새', '금세'], ['역활', '역할'], ['희안', '희한'], ['왠만', '웬만']];
+        const MISSPELLINGS = [['패쓰', '패스'], ['리더쉽', '리더십'], ['메세지', '메시지'], ['몇일', '며칠'], ['금새', '금세'], ['역활', '역할'], ['희안', '희한'], ['왠만', '웬만'],
+            ['틈틈히', '틈틈이'], ['깨끗히', '깨끗이'], ['일일히', '일일이'], ['곰곰히', '곰곰이'], ['번번히', '번번이'], ['오랫만', '오랜만'], ['설겆이', '설거지'],
+            ['않되', '안 되'], ['어의없', '어이없'], ['내노라', '내로라'], ['바램', '바람'], ['할께', '할게'], ['익숙치', '익숙지'], ['넓다랗', '널따랗']];
+        // 자주 틀리는 띄어쓰기: [정규식, 고친 표기를 만드는 함수]
+        const SPACING_RULES = [
+            // 의존명사 '데'(일·경우): '유지되는데 큰 기여' → '유지되는 데 큰 기여', '암기하는데 그치지' → '암기하는 데 그치지'
+            [/([가-힣]+(?:는|은|할))데(\s+(?:(?:큰|많은|중요한|결정적인|적극적인|어떠한|아무런)\s+)?(?:그치지|기여|도움|어려움|거리낌|능숙|익숙|중점|주력|앞장|일조|이바지|열중|몰두|활용|사용))/g, m => m.replace(/데(?=\s)/, ' 데')],
+            // 횟수 '번': '단 한번도' → '단 한 번도', '여러번' → '여러 번'
+            [/한번(?=도|\s*더|\s*만에|째)/g, () => '한 번'],
+            [/(^|[^가-힣])(두|세|네|여러|몇|한두|두세)번(?=[^가-힣]|째|도|의|을|이|씩|만)/g, (m, a, b) => `${a}${b} 번`],
+            // 감정 형용사 + '-어하다'는 붙여 씀: '자신 없어 하던' → '자신 없어하던'
+            [/(없어|싫어|좋아|어려워|힘들어|부끄러워|궁금해|미안해|귀찮아|두려워|무서워|즐거워|기뻐|슬퍼|아쉬워|답답해) (하[가-힣]*)/g, (m, a, b) => a + b],
+        ];
         const MYEO_RE = /[가-힣]며(?=[\s,]|$)/g;   // 연결 어미 '-며' (며느리 등 제외)
         // 관찰되지 않는 추상적 결과 서술 (예: '유대감을 형성함')
         const ABSTRACT_PRED_RE = /(유대감|친밀감|공감대|소속감|연대감|신뢰감?|협동심|공동체\s*의식|우정|동료애|자신감|자존감)\s*(을|를|이|가)?\s*(형성|함양|쌓|키우|키움|키웠|길렀|기름|높이|높임|높였|다지|다짐|다졌|느끼|느낌|느꼈|갖게|가지게|생기|생김|깊어)[가-힣]*/g;
@@ -387,6 +399,18 @@
             // 12-1. 맞춤법: 사전에 없는 표기
             const miss = MISSPELLINGS.filter(([w]) => text.includes(w));
             if (miss.length) add('error', `[맞춤법 오류] ${miss.map(([w]) => `'${w}'`).join(', ')}`, miss.map(([w, r]) => `'${w}' → '${r}'`).join(', ') + '로 수정');
+
+            // 12-1-1. 자주 틀리는 띄어쓰기
+            const spacing = [];
+            SPACING_RULES.forEach(([re, fix]) => { for (const m of text.matchAll(re)) { const w = m[0].replace(/^[^가-힣]+/, ''); spacing.push([w, fix(...m).replace(/^[^가-힣]+/, '')]); } });
+            if (spacing.length) add('error', `[띄어쓰기 오류] ${[...new Set(spacing.map(([w]) => `'${w}'`))].join(', ')}`,
+                [...new Set(spacing.map(([w, r]) => `'${w}' → '${r}'`))].join(', ') + '로 수정');
+
+            // 12-1-2. 마침표 누락 (특기사항·세특·종합의견 서술형)
+            if (area && /특기\s*사항|세부\s*능력|종합\s*의견/.test(ctx.colName || '') && !['독서', '수상', '봉사'].includes(key)) {
+                const t = text.trim();
+                if (t.length >= 10 && !/[.!?]$/.test(t)) add('error', `[마침표 누락] …${t.slice(-8)}`, "문장 끝에 마침표 입력. 예: '유지함' → '유지함.'");
+            }
 
             // 12-2. 한 문장 안 '-며' 3회 이상 반복, 12-3. 관찰 불가 추상 서술어
             if (area && !['독서', '수상', '봉사'].includes(key)) {
@@ -829,10 +853,11 @@
                 const subjHere = ownValue(row, cur.subjectColIdx);
                 const subjPrev = lastInfo.subjectColIdx !== -1 ? norm(getCellValue(prev.getCell(lastInfo.subjectColIdx))) : '';
                 if (ownValue(row, cur.semesterColIdx) || (subjHere && subjHere !== subjPrev)) { owner.set(r, lastStudentRow); continue; }
+                const idCols = [cur.gradeColIdx, cur.classColIdx, cur.numColIdx, cur.nameColIdx, cur.subjectColIdx, cur.semesterColIdx];
                 row.eachCell({ includeEmpty: false }, (cell, colNumber) => {
-                    if (!isMaster(cell)) return;
+                    if (!isMaster(cell) || idCols.includes(colNumber)) return;
                     const raw = cell.value == null ? '' : getCellValue(cell);
-                    if (raw.trim().length < 5) return;
+                    if (!raw.trim()) return; // '학생임.'처럼 짧게 넘어간 끝부분도 이어 붙임
                     // 쪽마다 열 위치가 다르면 같은 머리글의 열을 찾아 붙임
                     let pcol = colNumber;
                     const h = norm(cur.headers[colNumber]);
