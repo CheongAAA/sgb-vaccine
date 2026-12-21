@@ -507,7 +507,10 @@
             // 12-1-2. 마침표 누락 (특기사항·세특·종합의견 서술형)
             if (area && /특기\s*사항|세부\s*능력|종합\s*의견/.test(ctx.colName || '') && !['독서', '수상', '봉사'].includes(key)) {
                 const t = text.trim();
-                if (t.length >= 10 && !/[.!?]$/.test(t)) add('error', `[마침표 누락] …${t.slice(-8)}`, "문장 끝에 마침표 입력. 예: '유지함' → '유지함.'");
+                const lastPara = t.split(/\n/).pop().trim();
+                // 희망분야 칸, 마지막 문단이 '(동아리명 : 자율동아리) 소개'인 동아리 칸은 제외
+                const exempt = ctx.hopeRow || (key === '동아리' && /^\(.*자율\s*동아리\)/.test(lastPara));
+                if (!exempt && t.length >= 10 && !/[.!?]$/.test(t)) add('error', `[마침표 누락] …${t.slice(-8)}`, "문장 끝에 마침표 입력. 예: '유지함' → '유지함.'");
             }
 
             // 12-2. 한 문장 안 '-며' 3회 이상 반복, 12-3. 관찰 불가 추상 서술어
@@ -943,7 +946,29 @@
                 if (vals.every(v => PAGE_META_RE.test(v))) { skip.add(r); continue; }
                 rowInfo.set(r, cur);
                 const sd = formatStudentId(row, cur);
-                if (sd.idStr || sd.name) { lastStudentRow = r; lastInfo = cur; continue; }
+                if (sd.idStr || sd.name) {
+                    // 다음 쪽에 같은 학생의 번호·이름이 다시 찍히고 앞 문장이 마침표 없이 끊겼으면 이어지는 문장으로 봄
+                    if (lastStudentRow && sd.fullName === formatStudentId(worksheet.getRow(lastStudentRow), lastInfo).fullName
+                        && ownValue(row, cur.subjectColIdx) === norm(lastInfo.subjectColIdx !== -1 ? getCellValue(worksheet.getRow(lastStudentRow).getCell(lastInfo.subjectColIdx)) : '')) {
+                        const prev = worksheet.getRow(lastStudentRow);
+                        const idCols = [cur.gradeColIdx, cur.classColIdx, cur.numColIdx, cur.nameColIdx, cur.subjectColIdx, cur.semesterColIdx];
+                        const moves = [];
+                        row.eachCell({ includeEmpty: false }, (cell, colNumber) => {
+                            if (!isMaster(cell) || idCols.includes(colNumber)) return;
+                            const raw = getCellValue(cell);
+                            if (raw.trim().length < 2) return;
+                            let pcol = colNumber;
+                            const h = norm(cur.headers[colNumber]);
+                            if (h && lastInfo !== cur) { const m = lastInfo.headers.findIndex(x => norm(x) === h); if (m !== -1) pcol = m; }
+                            const pc = prev.getCell(pcol);
+                            const key = `${lastStudentRow}:${pcol}`;
+                            const prevText = (getCellValue(pc) + (extra.get(key) || '')).trim();
+                            if (isMaster(pc) && prevText.length >= 20 && !/[.!?)]$/.test(prevText)) moves.push([key, raw]);
+                        });
+                        if (moves.length) { moves.forEach(([k, raw]) => extra.set(k, (extra.get(k) || '') + raw)); skip.add(r); continue; }
+                    }
+                    lastStudentRow = r; lastInfo = cur; continue;
+                }
                 if (!lastStudentRow) continue;
                 const prev = worksheet.getRow(lastStudentRow);
                 // 번호·이름은 비었지만 학기 칸이 채워졌거나 과목이 바뀐 줄은 앞 학생의 새 기록 (예: 같은 학생의 2학기 세특).
@@ -1398,6 +1423,10 @@
                     let subjectName = subjectColIdx !== -1 ? getCellValue(row.getCell(subjectColIdx)) : '';
                     const semesterValue = rinfo.semesterColIdx !== -1 ? getCellValue(row.getCell(rinfo.semesterColIdx)) : '';
                     
+                    // 진로활동 '희망분야' 줄 (희망 직업만 적는 칸이라 마침표 검사 제외)
+                    let hopeRow = false;
+                    row.eachCell({ includeEmpty: false }, c => { if (/^희망\s*분야$/.test(getCellValue(c).trim())) hopeRow = true; });
+
                     // ✨ 추가됨: 현재 행에서 이미 검사한 텍스트를 기억하여 중복 출력을 완벽히 차단
                     let seenTextsInRow = new Set();
 
@@ -1431,7 +1460,7 @@
                         // 1~10. 일반 기재요령 검사 (규칙은 inspectText 참고)
                         const area = areaOf(subjectName, colName);
                         if (area && area.key === '세특' && subjectName) addSetekEntry(setekBySubject, subjectName, semesterValue, studentId, text);
-                        inspectText(text, { area, subject: subjectName, colName, grade: studentData.g }).forEach(r => {
+                        inspectText(text, { area, subject: subjectName, colName, grade: studentData.g, hopeRow }).forEach(r => {
                             generalResults.push({ ...base, originalText: text, ...r });
                             if (r.severity === 'error') hasGeneralError = true; else hasReviewOnly = true;
                         });
